@@ -1,0 +1,19 @@
+Start testing: Nov 30 19:29 India Standard Time
+----------------------------------------------------------
+1/1 Testing: terravue_geometry_tests
+1/1 Test: terravue_geometry_tests
+Command: "E:/GRID_GL/build-mingw/terravue_geometry_tests.exe"
+Directory: E:/GRID_GL/build-mingw
+"terravue_geometry_tests" start time: Nov 30 19:29 India Standard Time
+Output:
+----------------------------------------------------------
+All TerraVue geometry tests passed.
+<end of output>
+Test time =   0.03 sec
+----------------------------------------------------------
+Test Passed.
+"terravue_geometry_tests" end time: Nov 30 19:29 India Standard Time
+"terravue_geometry_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Nov 30 19:29 India Standard Time

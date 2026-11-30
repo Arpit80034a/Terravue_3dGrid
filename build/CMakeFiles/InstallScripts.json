@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"E:/GRID_GL/build/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

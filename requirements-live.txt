@@ -1,0 +1,8 @@
+torch>=2.3,<2.6
+opencv-python>=4.8,<5
+numpy>=1.26,<2
+transformers==4.46.3
+huggingface-hub>=0.23.2,<1.0
+tokenizers>=0.20,<0.21
+safetensors>=0.4.1
+Pillow>=9
