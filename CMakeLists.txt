@@ -74,4 +74,17 @@ if(BUILD_TESTING)
         "${PROJECT_SOURCE_DIR}/src"
     )
     add_test(NAME terravue_geometry_tests COMMAND terravue_geometry_tests)
+
+    add_executable(terravue_live_feed_tests
+        tests/live_feed_integration_tests.cpp
+        src/calibration/perspective.cpp
+        src/geometry/depth.cpp
+        src/utils/live_feed.cpp
+    )
+    target_include_directories(terravue_live_feed_tests PRIVATE
+        "${DEPS_DIR}/include"
+        "${PROJECT_SOURCE_DIR}/src"
+    )
+    target_link_libraries(terravue_live_feed_tests PRIVATE ws2_32)
+    add_test(NAME terravue_live_feed_tests COMMAND terravue_live_feed_tests)
 endif()

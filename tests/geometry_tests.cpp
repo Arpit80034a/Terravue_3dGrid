@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <limits>
+#include <vector>
 
 namespace
 {
@@ -49,6 +51,10 @@ void recoversSyntheticCamera()
           "synthetic directions have negligible angular residual");
     check(glm::determinant(calibration.R) > 0.999f,
           "camera orientation is right handed");
+    check(calibration.rotationOrthoErrorFrob < 1e-4f,
+          "SO(3) orthogonality residual is negligible");
+    check(!calibration.metricScaleValid,
+          "VP calibration never claims metric scale");
     for (int axis = 0; axis < 3; ++axis)
     {
         const glm::vec3 cameraDirection(
@@ -70,7 +76,6 @@ void recoversSyntheticCamera()
 void handlesNearInfiniteDirectionWithIntrinsicsPrior()
 {
     const glm::vec2 center(640.0f, 360.0f);
-    const glm::vec3 x(1.0f, 0.0f, 0.0f);
     const glm::vec3 y(0.0f, 0.8f, 0.6f);
     std::array<glm::vec3, 3> points{{
         {1.0f, 0.0f, 0.0f},
@@ -185,7 +190,181 @@ void backProjectsRelativeDepthIntoScaled3dPoints()
     check(std::abs(scaledDepthFromProximity(255, options) - 9.0f) < 1e-6f,
           "depth polarity can be inverted when model convention differs");
 }
+
+void verifiesM1CalibrationModelsAndEdgeCases()
+{
+    // Exact inverse-depth recovery: 1/Z = 0.2 * r + 0.05
+    std::vector<SparseReference> invRefs;
+    const float zTrue[] = {1.5f, 2.5f, 4.0f, 8.0f};
+    for (int i = 0; i < 4; ++i)
+    {
+        SparseReference ref;
+        ref.rawValue = (1.0f / zTrue[i] - 0.05f) / 0.2f;
+        ref.depthMeters = zTrue[i];
+        ref.weight = 1.0f;
+        invRefs.push_back(ref);
+    }
+    const DepthCalibrationFit invFit = fitInverseDepth(invRefs);
+    check(invFit.valid, "M1 inverse-depth fit succeeds on valid inverse-depth data");
+    check(std::abs(invFit.scale - 0.2) < 1e-5 && std::abs(invFit.shift - 0.05) < 1e-5,
+          "M1 inverse-depth recovers exact a and b parameters");
+    check(invFit.rmseTrain < 1e-5, "M1 inverse-depth training RMSE is near zero");
+
+    // Scale-only and affine on direct depth proxy
+    std::vector<SparseReference> directRefs;
+    for (int i = 0; i < 4; ++i)
+    {
+        SparseReference ref;
+        ref.rawValue = (zTrue[i] - 0.5f) / 2.0f;
+        ref.depthMeters = zTrue[i];
+        directRefs.push_back(ref);
+    }
+    const DepthCalibrationFit affFit = fitAffine(directRefs, DepthPolarity::DirectDepth);
+    check(affFit.valid && std::abs(affFit.scale - 2.0) < 1e-5 &&
+          std::abs(affFit.shift - 0.5) < 1e-5,
+          "M1 affine fit recovers exact direct-depth scale and shift");
+
+    // Failure / edge cases
+    check(!fitInverseDepth({}).valid, "M1 rejects empty reference set");
+    std::vector<SparseReference> constRefs(3, SparseReference{0, 0, 1.5f, 2.0f, 1.0f, false});
+    constRefs[1].depthMeters = 3.0f;
+    check(!fitInverseDepth(constRefs).valid, "M1 rejects rank-deficient constant predictions");
+    std::vector<SparseReference> badRefs = invRefs;
+    badRefs[0].depthMeters = -2.0f;
+    badRefs[1].rawValue = std::numeric_limits<float>::quiet_NaN();
+    const DepthCalibrationFit filteredFit = fitInverseDepth(badRefs);
+    check(filteredFit.valid && filteredFit.physicalRefCount == 2,
+          "M1 ignores nonfinite/negative reference depths when >=2 valid remain");
+    DepthCalibrationFit badDenom = invFit;
+    float outZ = 0.0f;
+    check(!evaluateDepthAtPixel(-1.0f, badDenom, outZ),
+          "M1 masks non-positive reciprocal denominator");
 }
+
+void verifiesM2SharedCalibrationRescaleAndGuards()
+{
+    const Calibration cb = makeCheckerboardCalibration(
+        900.0f, 905.0f, 650.0f, 355.0f, 1280, 720, "webcam:logitech", 0.2f);
+    check(cb.valid && cb.source == CalibrationSource::IndependentCheckerboard,
+          "M2 checkerboard calibration sets source and validity");
+
+    const Calibration rescaled = rescaleCalibration(cb, 640, 480, 160, 0, 960, 720);
+    // Expected: cx' = (650 - 160) * (640/960) = 326.6667, fx' = 900 * (640/960) = 600
+    check(std::abs(rescaled.K.fx - 600.0f) < 0.05f &&
+          std::abs(rescaled.K.cx - 326.6667f) < 0.1f,
+          "M2 rescaleCalibration accurately transforms K under crop + resize");
+
+    std::string reason;
+    check(!canApplyCalibrationToCamera(cb, "webcam:other", 1280, 720, reason),
+          "M2 prohibits applying calibration from an unrelated camera ID");
+    check(canApplyCalibrationToCamera(cb, "webcam:logitech", 640, 480, reason),
+          "M2 allows calibration on matching camera ID");
+
+    // Verify backProjectCalibratedDepth uses chosen K (cx=650, fx=900), NOT 576px / width*0.5
+    const std::uint8_t bgr[] = {10, 20, 30, 40, 50, 60};
+    const float raw[] = {1.0f, 1.0f};
+    DepthCalibrationFit unitFit;
+    unitFit.model = MetricCalibrationModel::ScaleOnly;
+    unitFit.polarity = DepthPolarity::DirectDepth;
+    unitFit.scale = 3.0;
+    unitFit.valid = true;
+    unitFit.units = "m";
+    const Calibration customK = makeCheckerboardCalibration(
+        900.0f, 900.0f, 1.0f, 0.0f, 2, 1, "cam0");
+    const std::vector<float> pts = backProjectCalibratedDepth(
+        2, 1, bgr, raw, nullptr, customK, unitFit, {}, 1);
+    check(pts.size() == 12, "M2 calibrated back-projection outputs expected vertices");
+    // Pixel (0,0) with cx=1, fx=900, Z=3 -> X = (0-1)*3/900 = -1/300, Y_gl = 0, Z_gl = -3
+    check(std::abs(pts[0] + (1.0f / 300.0f)) < 1e-5f &&
+          std::abs(pts[2] + 3.0f) < 1e-5f,
+          "M2 back-projection uses chosen K rather than hardcoded 576px/center");
+
+    // Roundtrip projection <-> backprojection
+    const glm::vec3 pCv = backProjectPixel(123.5f, 210.25f, 4.5f, cb, false);
+    glm::vec2 uvOut{0.0f};
+    check(projectPointCV(pCv, cb, uvOut) &&
+          std::abs(uvOut.x - 123.5f) < 1e-3f &&
+          std::abs(uvOut.y - 210.25f) < 1e-3f,
+          "M2 CV projection/back-projection roundtrips accurately");
+}
+
+void verifiesM3NormalizationModesAndReset()
+{
+    DepthDisplayNormalizer norm;
+    const float raw1[] = {0.1f, 0.5f, 1.0f, 2.0f};
+    const float raw2[] = {0.2f, 1.0f, 2.0f, 4.0f};
+
+    norm.configure(DepthNormalizationMode::FixedReference, 0.0f, 4.0f, 0.5f);
+    const auto uFixed1 = norm.normalizeToUint8(raw1, 4);
+    const auto uFixed2 = norm.normalizeToUint8(raw2, 4);
+    // In fixed reference [0, 4], value 1.0 always maps to round(0.25 * 255) = 64
+    check(uFixed1[2] == 64 && uFixed2[1] == 64,
+          "M3 fixed-reference normalization preserves scale across different scenes");
+
+    norm.configure(DepthNormalizationMode::Smoothed, 0.0f, 4.0f, 0.5f);
+    const auto s1 = norm.smoothRawFrame(raw1, 4);
+    const auto s2 = norm.smoothRawFrame(raw2, 4);
+    check(std::abs(s2[3] - 3.0f) < 1e-4f,
+          "M3 smoothed mode applies temporal EMA across frames");
+    norm.reset();
+    const auto sAfterReset = norm.smoothRawFrame(raw2, 4);
+    check(std::abs(sAfterReset[3] - 4.0f) < 1e-4f,
+          "M3 reset clears EMA state on scene/camera change");
+}
+
+void verifiesM4GroundPlaneAndRangeDistinction()
+{
+    const Calibration cal = makeCheckerboardCalibration(
+        600.0f, 600.0f, 320.0f, 240.0f, 640, 480, "cam0");
+    GroundPlaneConstraint plane;
+    plane.normalCv = {0.0f, 1.0f, 0.0f};
+    plane.d0 = -1.5f; // camera height 1.5m above floor Y_cv = 1.5
+    plane.minRayDot = 0.05f;
+    plane.valid = true;
+
+    // Pixel at horizon (v = 240 -> ray.y = 0) must be rejected
+    float zHorizon = 0.0f;
+    check(!intersectGroundPlaneRay(320.0f, 240.0f, cal, plane, zHorizon),
+          "M4 excludes near-horizon rays parallel to ground plane");
+
+    // Pixel below horizon (v = 440 -> ray.y = 200/600 = 1/3) -> Z = 1.5 / (1/3) = 4.5m
+    float zFloor = 0.0f;
+    check(intersectGroundPlaneRay(320.0f, 440.0f, cal, plane, zFloor) &&
+          std::abs(zFloor - 4.5f) < 1e-4f,
+          "M4 recovers exact ground-plane intersection depth");
+
+    // Ground-plane assisted inverse-depth recovery with 1 physical reference + ground pixels
+    // True model: 1/Z = 0.3 * r + 0.1
+    std::vector<SparseReference> phys{
+        {320, 200, (1.0f / 2.0f - 0.1f) / 0.3f, 2.0f, 1.0f, false}
+    };
+    std::vector<SparseReference> groundCands;
+    for (int v : {340, 390, 440})
+    {
+        float zG = 0.0f;
+        intersectGroundPlaneRay(320.0f, static_cast<float>(v), cal, plane, zG);
+        SparseReference g;
+        g.u = 320;
+        g.v = v;
+        g.rawValue = (1.0f / zG - 0.1f) / 0.3f;
+        g.weight = 1.0f;
+        groundCands.push_back(g);
+    }
+    const DepthCalibrationFit gpFit = fitGroundPlaneAssisted(
+        phys, groundCands, cal, plane,
+        MetricCalibrationModel::GroundPlaneInverseDepth, 0.5f, 0.25f);
+    check(gpFit.valid && gpFit.physicalRefCount == 1 && gpFit.groundRefCount == 3,
+          "M4 ground-plane assisted fit combines physical ref and valid ground pixels");
+    check(std::abs(gpFit.scale - 0.3) < 1e-4 && std::abs(gpFit.shift - 0.1) < 1e-4,
+          "M4 ground-plane assisted fit recovers exact inverse-depth parameters from 1 phys ref");
+
+    // Euclidean range vs optical-axis Z distinction
+    const float range = euclideanRangeFromOpticalDepth(620.0f, 240.0f, 4.0f, cal);
+    const float zBack = opticalDepthFromEuclideanRange(620.0f, 240.0f, range, cal);
+    check(range > 4.4f && std::abs(zBack - 4.0f) < 1e-4f,
+          "M4 distinguishes Euclidean range from optical-axis Z");
+}
+} // namespace
 
 int main()
 {
@@ -196,6 +375,10 @@ int main()
     estimatesFiniteAndInfiniteVanishingPoints();
     gridIsVolumetricAndBounded();
     backProjectsRelativeDepthIntoScaled3dPoints();
+    verifiesM1CalibrationModelsAndEdgeCases();
+    verifiesM2SharedCalibrationRescaleAndGuards();
+    verifiesM3NormalizationModesAndReset();
+    verifiesM4GroundPlaneAndRangeDistinction();
     if (failures != 0)
     {
         std::cerr << failures << " geometry test(s) failed.\n";

@@ -1,0 +1,56 @@
+{
+  "experiment": "E6",
+  "status": "Blocked",
+  "reason": "Offline environment with CPU-only PyTorch and no cached external metric-depth checkpoints; published numbers are NOT substituted for measured runs.",
+  "models": [
+    {
+      "model": "Depth-Anything-V2-Small-hf (relative)",
+      "cached": true,
+      "license": "Apache-2.0",
+      "output": "Relative disparity (non-metric)",
+      "status": "Available & evaluated"
+    },
+    {
+      "model": "Depth-Anything-V2-Metric-Indoor/Outdoor",
+      "cached": false,
+      "license": "CC-BY-NC-4.0 (ViT-L) / Apache-2.0 (ViT-S)",
+      "output": "Metric Z (m)",
+      "status": "Blocked: checkpoint not cached; offline sandbox"
+    },
+    {
+      "model": "ZoeDepth (NK/N/K)",
+      "cached": false,
+      "license": "MIT",
+      "output": "Metric Z (m)",
+      "status": "Blocked: weights & timm not installed offline"
+    },
+    {
+      "model": "Depth Pro (Apple)",
+      "cached": false,
+      "license": "Apple Sample Code License",
+      "output": "Metric Z (m) + focal",
+      "status": "Blocked: checkpoint & package unavailable offline"
+    },
+    {
+      "model": "UniDepth v1/v2",
+      "cached": false,
+      "license": "CC-BY-NC-4.0",
+      "output": "Metric 3D points + K",
+      "status": "Blocked: checkpoint & package unavailable offline"
+    },
+    {
+      "model": "Metric3D v2",
+      "cached": false,
+      "license": "BSD-2-Clause",
+      "output": "Metric Z (m) via canonical camera",
+      "status": "Blocked: checkpoint & GPU unavailable"
+    },
+    {
+      "model": "MoGe / MoGe-2",
+      "cached": false,
+      "license": "MIT",
+      "output": "Affine-invariant 3D point map (metric in v2)",
+      "status": "Blocked: checkpoint unavailable offline"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+# TerraVue Research Validation ignore rules
+# Do not commit environments, builds, weights, datasets, or personal webcam images
+build-research/
+.terravue-venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Model weights and large binary artifacts
+*.pth
+*.pt
+*.onnx
+*.safetensors
+*.bin
+*.ckpt
+
+# Datasets and local webcam captures
+research/data/
+research/inputs/
+research/results/cache/
+*.bag
+*.ply
+*.pcd
+*.npy
+*.npz

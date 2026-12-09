@@ -1,0 +1,100 @@
+{
+  "E9": {
+    "experiment": "E9",
+    "cpu_summary": [
+      {
+        "device": "CPU",
+        "resolution": "320x240",
+        "runs": 12,
+        "inf_mean_ms": 321.85427499886526,
+        "inf_std_ms": 1.5679004483658971,
+        "inf_p95_ms": 324.35407499287976,
+        "e2e_mean_ms": 322.23708333428175,
+        "e2e_p95_ms": 324.6964799982379,
+        "unique_fps_mean": 3.106996170871198,
+        "peak_rss_mb": 552.80078125
+      },
+      {
+        "device": "CPU",
+        "resolution": "640x480",
+        "runs": 12,
+        "inf_mean_ms": 333.27168333441176,
+        "inf_std_ms": 10.93404712209306,
+        "inf_p95_ms": 355.7059600003413,
+        "e2e_mean_ms": 334.37517499987734,
+        "e2e_p95_ms": 356.82034999190364,
+        "unique_fps_mean": 3.000554952628781,
+        "peak_rss_mb": 556.82421875
+      },
+      {
+        "device": "CPU",
+        "resolution": "1280x720",
+        "runs": 12,
+        "inf_mean_ms": 467.1436166681815,
+        "inf_std_ms": 17.31654153075794,
+        "inf_p95_ms": 497.98993501026416,
+        "e2e_mean_ms": 471.2570083356695,
+        "e2e_p95_ms": 503.0117650065222,
+        "unique_fps_mean": 2.140669302370696,
+        "peak_rss_mb": 605.4375
+      }
+    ],
+    "gpu_status": "Blocked: no CUDA GPU available (torch.cuda.is_available() == False)",
+    "csvs": [
+      "E:\\GRID_GL\\research\\results\\e9_latency_raw_timestamps.csv",
+      "E:\\GRID_GL\\research\\results\\e9_latency_summary.csv"
+    ]
+  },
+  "E10": {
+    "experiment": "E10_PILOT",
+    "status": "In progress (replay pilot done; 60-120s live webcam sequence pending webcam access)",
+    "replay_rows": [
+      {
+        "mode": "legacy_percentile",
+        "units": "AU",
+        "unique_frames": 25,
+        "E_t_mean": 0.03983568857230392,
+        "Z_c_mean": 10.0,
+        "sigma_c": 0.0,
+        "CV_c_pct": 0.0
+      },
+      {
+        "mode": "raw",
+        "units": "raw_r",
+        "unique_frames": 25,
+        "E_t_mean": 0.013956362883696572,
+        "Z_c_mean": 0.0,
+        "sigma_c": 0.0,
+        "CV_c_pct": 0.0
+      },
+      {
+        "mode": "fixed_reference",
+        "units": "AU",
+        "unique_frames": 25,
+        "E_t_mean": 0.031228783700980384,
+        "Z_c_mean": 10.0,
+        "sigma_c": 0.0,
+        "CV_c_pct": 0.0
+      },
+      {
+        "mode": "smoothed",
+        "units": "AU",
+        "unique_frames": 25,
+        "E_t_mean": 0.009251551011029412,
+        "Z_c_mean": 10.0,
+        "sigma_c": 0.0,
+        "CV_c_pct": 0.0
+      }
+    ],
+    "baseline_csv_forensic_audit": {
+      "found": true,
+      "total_rows": 11869,
+      "unique_inference_rows_est": 3765,
+      "duplicate_fraction_pct": 68.27870924256466,
+      "unique_center_au_mean": 3.3168439043824702,
+      "unique_center_au_std": 2.3780136295766305,
+      "unique_center_au_cv_pct": 71.69507212668692
+    },
+    "csv": "E:\\GRID_GL\\research\\results\\e10_temporal_stability_pilot.csv"
+  }
+}

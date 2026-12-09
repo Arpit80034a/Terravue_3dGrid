@@ -28,13 +28,29 @@ std::uint32_t readU32(const char* bytes)
            (static_cast<std::uint32_t>(value[3]) << 24);
 }
 
+std::uint64_t readU64(const char* bytes)
+{
+    const auto* value = reinterpret_cast<const unsigned char*>(bytes);
+    std::uint64_t result = 0;
+    for (int i = 0; i < 8; ++i)
+        result |= static_cast<std::uint64_t>(value[i]) << (8 * i);
+    return result;
+}
+
 float readFloat(const char* bytes)
 {
     float value = 0.0f;
     std::memcpy(&value, bytes, sizeof(value));
     return value;
 }
+
+double readDouble(const char* bytes)
+{
+    double value = 0.0;
+    std::memcpy(&value, bytes, sizeof(value));
+    return value;
 }
+} // namespace
 
 LiveFeed::~LiveFeed()
 {
@@ -182,6 +198,7 @@ void LiveFeed::disconnect(const std::string& reason)
     connected_ = false;
     receiveBuffer_.clear();
     hasReceivedFrame_ = false;
+    lastInferenceId_ = 0;
     status_ = reason;
     retryAtMilliseconds_ = nowMilliseconds() + 500;
 }
@@ -221,41 +238,81 @@ void LiveFeed::receiveAvailable()
 
 void LiveFeed::parseFrames()
 {
-    constexpr std::size_t headerSize = 20;
-    while (receiveBuffer_.size() >= headerSize)
+    constexpr std::size_t v1HeaderSize = 20;
+    constexpr std::size_t v2HeaderSize = 56;
+    while (receiveBuffer_.size() >= v1HeaderSize)
     {
         const char* header = receiveBuffer_.data();
-        if (std::memcmp(header, "TVF1", 4) != 0)
+        const bool isV1 = std::memcmp(header, "TVF1", 4) == 0;
+        const bool isV2 = std::memcmp(header, "TVF2", 4) == 0;
+        if (!isV1 && !isV2)
         {
             disconnect("Depth worker sent an invalid frame header.");
             return;
         }
+        const std::size_t headerSize = isV2 ? v2HeaderSize : v1HeaderSize;
+        if (receiveBuffer_.size() < headerSize)
+            return;
+
         const std::uint32_t width = readU32(header + 4);
         const std::uint32_t height = readU32(header + 8);
         const std::uint64_t pixelCount =
             static_cast<std::uint64_t>(width) * height;
-        if (width < 16 || height < 16 || width > 1280 || height > 720 ||
-            pixelCount > 1280ull * 720ull)
+        if (width < 16 || height < 16 || width > 1920 || height > 1080 ||
+            pixelCount > 1920ull * 1080ull)
         {
             disconnect("Depth worker frame dimensions are invalid.");
             return;
         }
+
         const std::size_t rgbBytes = static_cast<std::size_t>(pixelCount) * 3;
-        const std::size_t packetSize =
-            headerSize + rgbBytes + static_cast<std::size_t>(pixelCount);
+        const std::size_t proxBytes = static_cast<std::size_t>(pixelCount);
+        const std::size_t rawBytes = isV2
+            ? static_cast<std::size_t>(pixelCount) * sizeof(float) : 0;
+        const std::size_t packetSize = headerSize + rgbBytes + proxBytes + rawBytes;
         if (receiveBuffer_.size() < packetSize)
             return;
 
         LiveFrame frame;
         frame.width = static_cast<int>(width);
         frame.height = static_cast<int>(height);
-        frame.inferenceMilliseconds = readFloat(header + 12);
-        frame.framesPerSecond = readFloat(header + 16);
+        if (isV2)
+        {
+            frame.inferenceId = readU64(header + 12);
+            frame.captureTimestampMs = readDouble(header + 20);
+            frame.inferenceTimestampMs = readDouble(header + 28);
+            frame.inferenceMilliseconds = readFloat(header + 36);
+            frame.framesPerSecond = readFloat(header + 40);
+            frame.rawMin = readFloat(header + 44);
+            frame.rawMax = readFloat(header + 48);
+            frame.normMode = readU32(header + 52);
+            frame.hasRawDepth = true;
+            frame.isNewInference =
+                (frame.inferenceId > 0 && frame.inferenceId != lastInferenceId_);
+            if (frame.isNewInference)
+                lastInferenceId_ = frame.inferenceId;
+        }
+        else
+        {
+            frame.inferenceMilliseconds = readFloat(header + 12);
+            frame.framesPerSecond = readFloat(header + 16);
+            frame.hasRawDepth = false;
+            frame.isNewInference = true;
+        }
+
         frame.bgr.assign(receiveBuffer_.begin() + headerSize,
                          receiveBuffer_.begin() + headerSize + rgbBytes);
         frame.proximity.assign(
             receiveBuffer_.begin() + headerSize + rgbBytes,
-            receiveBuffer_.begin() + packetSize);
+            receiveBuffer_.begin() + headerSize + rgbBytes + proxBytes);
+        if (isV2)
+        {
+            frame.rawDepth.resize(static_cast<std::size_t>(pixelCount));
+            std::memcpy(frame.rawDepth.data(),
+                        receiveBuffer_.data() + headerSize + rgbBytes + proxBytes,
+                        rawBytes);
+        }
+
         latestFrame_ = std::move(frame);
         hasNewFrame_ = true;
         hasReceivedFrame_ = true;

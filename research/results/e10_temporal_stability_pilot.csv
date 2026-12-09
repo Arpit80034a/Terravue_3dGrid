@@ -1,0 +1,5 @@
+mode,units,unique_frames,E_t_mean,Z_c_mean,sigma_c,CV_c_pct
+legacy_percentile,AU,25,0.03983568857230392,10.0,0.0,0.0
+raw,raw_r,25,0.013956362883696572,0.0,0.0,0.0
+fixed_reference,AU,25,0.031228783700980384,10.0,0.0,0.0
+smoothed,AU,25,0.009251551011029412,10.0,0.0,0.0

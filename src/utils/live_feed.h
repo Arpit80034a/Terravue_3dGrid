@@ -8,10 +8,19 @@ struct LiveFrame
 {
     int width = 0;
     int height = 0;
+    std::uint64_t inferenceId = 0;
+    double captureTimestampMs = 0.0;
+    double inferenceTimestampMs = 0.0;
     float inferenceMilliseconds = 0.0f;
     float framesPerSecond = 0.0f;
+    float rawMin = 0.0f;
+    float rawMax = 0.0f;
+    std::uint32_t normMode = 0;
+    bool isNewInference = true;
+    bool hasRawDepth = false;
     std::vector<std::uint8_t> bgr;
     std::vector<std::uint8_t> proximity;
+    std::vector<float> rawDepth;
 };
 
 class LiveFeed
@@ -41,6 +50,7 @@ private:
     std::string status_ = "Depth worker not connected";
     std::vector<char> receiveBuffer_;
     LiveFrame latestFrame_;
+    std::uint64_t lastInferenceId_ = 0;
     bool hasNewFrame_ = false;
     bool hasReceivedFrame_ = false;
     bool connecting_ = false;

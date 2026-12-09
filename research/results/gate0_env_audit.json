@@ -1,0 +1,88 @@
+{
+  "gate": "Gate 0",
+  "timestamp_utc": "2026-12-09T18:11:00Z",
+  "repo": {
+    "remote_origin": "https://github.com/Arpit80034a/Terravue_3dGrid.git",
+    "branch": "main",
+    "branch_note": "Blocked inside sandbox (.git/refs/heads cannot be created); user can run: git checkout -b research/metric-validation",
+    "commit_sha": "bae99a65f0008f74e8cfaa7f5535a4294c3f7082",
+    "uncommitted_files_preserved": [
+      "build-mingw/Testing/Temporary/CTestCostData.txt",
+      "build-mingw/Testing/Temporary/LastTest.log",
+      "terravue_scaled_depth.csv"
+    ]
+  },
+  "environment": {
+    "os": "Windows-11-10.0.26200-SP0",
+    "cpu": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "logical_cores": 16,
+    "ram_gb": 16.85,
+    "gpu": "None detected (nvidia-smi unavailable, torch.cuda.is_available() == False)",
+    "disk_e_free_gb": 145.66,
+    "disk_c_free_gb": 13.44,
+    "cmake": "4.5.0-rc3",
+    "gcc_gxx": "MinGW GNU 6.3.0 (C:/MinGW/bin/gcc.exe, g++.exe)",
+    "python": "3.12.6 (.terravue-venv)",
+    "packages": {
+      "torch": "2.3.1+cpu",
+      "transformers": "4.46.3",
+      "numpy": "1.26.4",
+      "opencv-python": "4.10.0.84",
+      "scipy": "1.14.0",
+      "pandas": "3.0.6",
+      "pillow": "12.3.0",
+      "pycairo": "1.29.1",
+      "huggingface_hub": "0.36.2",
+      "matplotlib": false,
+      "openpyxl": false
+    }
+  },
+  "checkpoints_cached": {
+    "depth-anything/Depth-Anything-V2-Small-hf": {
+      "revision": "5426e4f0f36572d16453bbda7a8389317b1bef99",
+      "architecture": "DepthAnythingForDepthEstimation (DINOv2 ViT-S/14 + DPT)",
+      "license": "Apache-2.0 (Depth Anything V2 Small)",
+      "native_output": "Relative inverse depth (disparity-like: larger values = closer surfaces)",
+      "input_size_default_preprocessor": [518, 518],
+      "worker_default_inference_size": 224
+    },
+    "nvidia/segformer-b2-finetuned-ade-512-512": {
+      "revision": "de01bae28967510f9ddd496c60a969357195400c",
+      "architecture": "SegformerForSemanticSegmentation",
+      "license": "NVIDIA Source Code License (non-commercial research)"
+    }
+  },
+  "baseline_tests": {
+    "ctest": {
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "suites": ["terravue_geometry_tests (7 sub-assertions inside)"]
+    },
+    "python_unittest": {
+      "total": 2,
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "suites": ["tests/test_live_depth_worker.py"]
+    }
+  },
+  "code_audit_findings": {
+    "hardcoded_576px_default": [
+      "src/geometry/depth.cpp:28-29 (width * 0.9f -> 576 px at 640x480)",
+      "src/geometry/depth.cpp:30-31 (principal point hardcoded to width*0.5, height*0.5)",
+      "src/main.cpp:504-505,739-740,1293-1294 (liveFocalLength disconnected from app.calibration)"
+    ],
+    "depth_polarity_and_linear_mapping": [
+      "src/realtime/depth_worker.py:19-31,109-116 (float32 prediction quantized to uint8 via per-frame 2-98 percentile)",
+      "src/geometry/depth.cpp:7-16 (linear map maximum - amount*(maximum-minimum) treats inverse depth as linear depth)"
+    ],
+    "frame_normalization_and_reused_predictions": [
+      "src/realtime/depth_worker.py:24-27 (per-frame 2-98 percentile causes temporal scale drift)",
+      "src/realtime/depth_worker.py:140-161 (TVF1 protocol sends 20B header without inference_id/timestamp, repeats stale predictions at 12 FPS)",
+      "src/main.cpp:513-555,2209-2218 (logs reused predictions as new CSV rows; verified 11874 rows in uncommitted terravue_scaled_depth.csv)"
+    ],
+    "metric_calibration": "Not implemented in src/ at baseline; paper Sections IX and XII only theoretical."
+  }
+}

@@ -40,6 +40,7 @@ struct App
     bool hasLiveFrame = false;
     bool invertLiveDepth = false;
     bool exportDepthCsv = false;
+    bool logRepeatedFrames = false;
     bool liveCloudOn = true;
     bool draggingFocalSlider = false;
     bool draggingCalibrationFocalSlider = false;
@@ -48,6 +49,11 @@ struct App
     bool uiPointerCaptured = false;
     float liveFocalLength = 0.0f;
     float calibratedGridDistance = 36.0f;
+    std::string liveCameraId = "webcam:0";
+    std::string photoCameraId = "photo:default";
+    Calibration liveCalibration;
+    DepthCalibrationFit liveDepthFit;
+    GroundPlaneConstraint groundPlane;
     std::ofstream depthCsv;
     std::uint64_t csvRowsWritten = 0;
     std::string csvStatus = "Ready - terravue_scaled_depth.csv";
@@ -84,6 +90,12 @@ struct App
 struct CommandLine
 {
     std::string imagePath;
+    std::string calibJsonPath;
+    std::string cameraId = "webcam:0";
+    std::string liveHost = "127.0.0.1";
+    unsigned short livePort = 55372;
+    float cameraHeightMeters = 0.0f;
+    bool logRepeatedFrames = false;
     bool loadImage = true;
     bool startLive = false;
     CalibrationOptions calibrationOptions;
@@ -339,6 +351,30 @@ CommandLine parseCommandLine(int argc, char** argv)
         {
             result.imagePath = argv[++i];
         }
+        else if (arg == "--calib-json" && i + 1 < argc)
+        {
+            result.calibJsonPath = argv[++i];
+        }
+        else if (arg == "--camera-id" && i + 1 < argc)
+        {
+            result.cameraId = argv[++i];
+        }
+        else if (arg == "--host" && i + 1 < argc)
+        {
+            result.liveHost = argv[++i];
+        }
+        else if (arg == "--port" && i + 1 < argc)
+        {
+            result.livePort = static_cast<unsigned short>(std::strtoul(argv[++i], nullptr, 10));
+        }
+        else if (arg == "--camera-height" && i + 1 < argc)
+        {
+            result.cameraHeightMeters = parseFloat(argv[++i], "--camera-height");
+        }
+        else if (arg == "--log-repeated-frames")
+        {
+            result.logRepeatedFrames = true;
+        }
         else if (!arg.empty() && arg[0] != '-')
         {
             result.imagePath = arg;
@@ -413,9 +449,25 @@ glm::vec2 screenPoint(const Canvas& canvas, const glm::vec2& image)
 
 void recomputeCalibration(App& app)
 {
+    app.calibrationOptions.cameraId = app.photoCameraId;
     app.calibration = calibrate(app.vanishingPoints,
                                 app.imageWidth, app.imageHeight,
                                 app.calibrationOptions);
+    if (app.calibration.valid)
+    {
+        std::string reason;
+        if (canApplyCalibrationToCamera(app.calibration, app.liveCameraId,
+                                        std::max(1, app.imageWidth),
+                                        std::max(1, app.imageHeight), reason))
+        {
+            app.liveCalibration = app.calibration;
+            app.liveFocalLength = app.liveCalibration.K.fx;
+        }
+        else
+        {
+            std::cout << "Live calibration guard: " << reason << '\n';
+        }
+    }
     if (app.imageWidth > 0 && app.imageHeight > 0)
     {
         std::cout << "Calibration: " << app.calibration.status;
@@ -497,24 +549,51 @@ RelativeDepthOptions liveDepthOptions(const App& app)
     return options;
 }
 
+Calibration activeLiveCalibration(const App& app)
+{
+    const int w = app.hasLiveFrame ? app.liveFrame.width : 640;
+    const int h = app.hasLiveFrame ? app.liveFrame.height : 480;
+    if (app.liveCalibration.hasValidIntrinsics)
+    {
+        if (app.liveCalibration.imageWidth > 0 && app.liveCalibration.imageHeight > 0 &&
+            (app.liveCalibration.imageWidth != w || app.liveCalibration.imageHeight != h))
+            return rescaleCalibration(app.liveCalibration, w, h);
+        return app.liveCalibration;
+    }
+    Calibration def = makeDefaultCalibration(w, h, app.liveCameraId);
+    if (app.liveFocalLength > 1.0f)
+    {
+        def.K.fx = app.liveFocalLength;
+        def.K.fy = app.liveFocalLength;
+        def.f = app.liveFocalLength;
+        def.source = CalibrationSource::ManualOverride;
+    }
+    return def;
+}
+
 void rebuildLiveCloud(App& app)
 {
     if (!app.renderer || !app.hasLiveFrame)
         return;
+    const Calibration activeCal = activeLiveCalibration(app);
     if (app.liveFocalLength <= 1.0f)
-        app.liveFocalLength = app.liveFrame.width * 0.9f;
+        app.liveFocalLength = activeCal.K.fx;
     const RelativeDepthOptions options = liveDepthOptions(app);
-    app.renderer->setPointCloud(backProjectRelativeDepth(
+    const float* rawPtr = app.liveFrame.hasRawDepth ? app.liveFrame.rawDepth.data() : nullptr;
+    app.renderer->setPointCloud(backProjectCalibratedDepth(
         app.liveFrame.width, app.liveFrame.height,
-        app.liveFrame.bgr.data(), app.liveFrame.proximity.data(),
-        options, 3));
+        app.liveFrame.bgr.data(), rawPtr, app.liveFrame.proximity.data(),
+        activeCal, app.liveDepthFit, options, 3));
 }
 
 void writeDepthCsvFrame(App& app)
 {
     if (!app.exportDepthCsv || !app.hasLiveFrame)
         return;
+    if (!app.logRepeatedFrames && !app.liveFrame.isNewInference)
+        return;
     const RelativeDepthOptions options = liveDepthOptions(app);
+    const Calibration activeCal = activeLiveCalibration(app);
     const size_t count = app.liveFrame.proximity.size();
     if (count == 0)
         return;
@@ -522,24 +601,53 @@ void writeDepthCsvFrame(App& app)
     const size_t centerIndex =
         static_cast<size_t>(app.liveFrame.height / 2) * app.liveFrame.width +
         app.liveFrame.width / 2;
-    float sum = 0.0f;
-    float minimum = options.maximumScale;
-    float maximum = options.minimumScale;
-    for (std::uint8_t sample : app.liveFrame.proximity)
+    double sum = 0.0;
+    float minimum = std::numeric_limits<float>::infinity();
+    float maximum = -std::numeric_limits<float>::infinity();
+    std::size_t validSamples = 0;
+    for (size_t i = 0; i < count; ++i)
     {
-        const float depth = scaledDepthFromProximity(sample, options);
+        float depth = 0.0f;
+        const float sample = (app.liveDepthFit.model != MetricCalibrationModel::LegacyAU &&
+                              app.liveFrame.hasRawDepth)
+            ? app.liveFrame.rawDepth[i]
+            : static_cast<float>(app.liveFrame.proximity[i]);
+        if (!evaluateDepthAtPixel(sample, app.liveDepthFit, depth, options))
+            continue;
         sum += depth;
         minimum = std::min(minimum, depth);
         maximum = std::max(maximum, depth);
+        ++validSamples;
     }
+    if (validSamples == 0)
+        return;
+
+    const float rawCenter = app.liveFrame.hasRawDepth
+        ? app.liveFrame.rawDepth[centerIndex]
+        : static_cast<float>(app.liveFrame.proximity[centerIndex]);
+    float centerDepth = 0.0f;
+    const float centerInput = (app.liveDepthFit.model != MetricCalibrationModel::LegacyAU &&
+                               app.liveFrame.hasRawDepth)
+        ? rawCenter
+        : static_cast<float>(app.liveFrame.proximity[centerIndex]);
+    if (!evaluateDepthAtPixel(centerInput, app.liveDepthFit, centerDepth, options))
+        centerDepth = 0.0f;
 
     app.depthCsv << std::fixed << std::setprecision(4)
-        << glfwGetTime() << ',' << app.liveFrame.width << ','
-        << app.liveFrame.height << ','
-        << static_cast<int>(app.liveFrame.proximity[centerIndex]) << ','
-        << scaledDepthFromProximity(app.liveFrame.proximity[centerIndex], options)
-        << ',' << sum / count << ',' << minimum << ',' << maximum << ','
-        << app.liveFocalLength << ',' << app.liveFrame.framesPerSecond << '\n';
+        << glfwGetTime() << ','
+        << app.liveFrame.inferenceId << ','
+        << app.liveFrame.captureTimestampMs << ','
+        << app.liveFrame.inferenceTimestampMs << ','
+        << (app.liveFrame.isNewInference ? 1 : 0) << ','
+        << app.liveFrame.width << ',' << app.liveFrame.height << ','
+        << calibrationSourceName(activeCal.source) << ','
+        << app.liveDepthFit.units << ','
+        << activeCal.K.fx << ',' << activeCal.K.fy << ','
+        << activeCal.K.cx << ',' << activeCal.K.cy << ','
+        << rawCenter << ','
+        << centerDepth << ','
+        << (sum / validSamples) << ',' << minimum << ',' << maximum << ','
+        << app.liveFrame.framesPerSecond << '\n';
     app.depthCsv.flush();
     if (!app.depthCsv)
     {
@@ -551,7 +659,7 @@ void writeDepthCsvFrame(App& app)
     }
     ++app.csvRowsWritten;
     app.csvStatus = "Recording " + std::to_string(app.csvRowsWritten) +
-        " samples to terravue_scaled_depth.csv";
+        " samples (" + app.liveDepthFit.units + ") to terravue_scaled_depth.csv";
 }
 
 void drawLiveImagePanel(Renderer& renderer, unsigned texture,
@@ -725,19 +833,25 @@ void drawLiveDashboard(App& app, Renderer& renderer,
                     app.hasLiveFrame ? "CAMERA CONNECTED" : "CONNECTING",
                     11.0f, app.hasLiveFrame ? green : muted);
 
+    const Calibration activeCal = activeLiveCalibration(app);
     const std::string fps = app.hasLiveFrame
         ? fixedValue(app.liveFrame.framesPerSecond, 1) + " FPS" : "--";
-    const std::string centerDepth = app.hasLiveFrame
-        ? fixedValue(scaledDepthFromProximity(
-            app.liveFrame.proximity[
-                static_cast<std::size_t>(app.liveFrame.height / 2) *
-                    app.liveFrame.width + app.liveFrame.width / 2],
-            liveDepthOptions(app)), 2) + " AU"
+    float centerVal = 0.0f;
+    std::string centerDepth = "--";
+    if (app.hasLiveFrame)
+    {
+        const size_t centerIdx = static_cast<std::size_t>(app.liveFrame.height / 2) *
+            app.liveFrame.width + app.liveFrame.width / 2;
+        const float centerIn = (app.liveDepthFit.model != MetricCalibrationModel::LegacyAU &&
+                                app.liveFrame.hasRawDepth)
+            ? app.liveFrame.rawDepth[centerIdx]
+            : static_cast<float>(app.liveFrame.proximity[centerIdx]);
+        if (evaluateDepthAtPixel(centerIn, app.liveDepthFit, centerVal, liveDepthOptions(app)))
+            centerDepth = fixedValue(centerVal, 2) + " " + app.liveDepthFit.units;
+    }
+    const std::string focal = activeCal.K.fx > 1.0f
+        ? fixedValue(activeCal.K.fx, 0) + " px"
         : "--";
-    const std::string focal = app.liveFocalLength > 1.0f
-        ? fixedValue(app.liveFocalLength, 0) + " px"
-        : (app.hasLiveFrame
-            ? fixedValue(app.liveFrame.width * 0.9f, 0) + " px" : "--");
     const std::string resolution = app.hasLiveFrame
         ? std::to_string(app.liveFrame.width) + " x " +
               std::to_string(app.liveFrame.height)
@@ -746,9 +860,12 @@ void drawLiveDashboard(App& app, Renderer& renderer,
                 app.hasLiveFrame
                     ? fixedValue(app.liveFrame.inferenceMilliseconds, 0) + " ms"
                     : "");
-    metricValue(layout.metrics[1], "CENTER DEPTH", centerDepth, "SCALED");
-    metricValue(layout.metrics[2], "FOCAL LENGTH", focal, "CAMERA");
-    metricValue(layout.metrics[3], "STREAM INPUT", resolution, "RGB + DEPTH");
+    metricValue(layout.metrics[1], "CENTER DEPTH", centerDepth,
+                app.liveDepthFit.valid ? "METRIC" : "AU (REL)");
+    metricValue(layout.metrics[2], "CALIBRATION K", focal,
+                calibrationSourceName(activeCal.source));
+    metricValue(layout.metrics[3], "STREAM INPUT", resolution,
+                app.liveFrame.hasRawDepth ? "FLOAT32" : "UINT8");
 
     const auto panelHeader = [&](const UiBox& panelBox,
                                  const std::string& title,
@@ -1173,10 +1290,10 @@ void toggleDepthCsvExport(App& app)
         return;
     }
     if (app.depthCsv.tellp() == std::streampos(0))
-        app.depthCsv << "time_s,width,height,center_proximity,"
-            "center_scaled_depth_au,mean_scaled_depth_au,"
-            "minimum_scaled_depth_au,maximum_scaled_depth_au,"
-            "focal_px,model_fps\n";
+        app.depthCsv << "time_s,inference_id,capture_ts_ms,inference_ts_ms,"
+            "is_new_inference,width,height,calib_source,units,"
+            "fx,fy,cx,cy,raw_center_r,center_depth,mean_depth,"
+            "min_depth,max_depth,model_fps\n";
     if (!app.depthCsv)
     {
         std::cerr << "Cannot write the scaled-depth CSV header.\n";
@@ -1214,6 +1331,12 @@ void setLiveFocalFromCursor(App& app, const UiBox& slider, float cursorX)
     if (std::abs(focal - app.liveFocalLength) > 0.5f)
     {
         app.liveFocalLength = focal;
+        app.liveCalibration = makeDefaultCalibration(
+            app.liveFrame.width, app.liveFrame.height, app.liveCameraId);
+        app.liveCalibration.K.fx = focal;
+        app.liveCalibration.K.fy = focal;
+        app.liveCalibration.f = focal;
+        app.liveCalibration.source = CalibrationSource::ManualOverride;
         rebuildLiveCloud(app);
     }
 }
@@ -1290,10 +1413,16 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int mods)
     {
         if (app.mode == ViewMode::LiveReconstruction)
         {
-            if (app.liveFocalLength <= 1.0f && app.hasLiveFrame)
-                app.liveFocalLength = app.liveFrame.width * 0.9f;
+            const Calibration activeCal = activeLiveCalibration(app);
+            if (app.liveFocalLength <= 1.0f)
+                app.liveFocalLength = activeCal.K.fx;
             const float factor = key == GLFW_KEY_RIGHT_BRACKET ? 1.05f : 0.95f;
             app.liveFocalLength *= factor;
+            app.liveCalibration = activeCal;
+            app.liveCalibration.K.fx = app.liveFocalLength;
+            app.liveCalibration.K.fy = app.liveFocalLength;
+            app.liveCalibration.f = app.liveFocalLength;
+            app.liveCalibration.source = CalibrationSource::ManualOverride;
             rebuildLiveCloud(app);
             break;
         }
@@ -2126,9 +2255,47 @@ int main(int argc, char** argv)
     glfwWindowHint(GLFW_SAMPLES, 4);
 
     App app;
+    app.liveCameraId = commandLine.cameraId;
+    app.logRepeatedFrames = commandLine.logRepeatedFrames;
+    app.photoCameraId = commandLine.loadImage
+        ? ("photo:" + commandLine.imagePath) : commandLine.cameraId;
     app.calibrationOptions = commandLine.calibrationOptions;
+    app.calibrationOptions.cameraId = app.photoCameraId;
     app.vanishingPoints = commandLine.vanishingPoints;
     app.hasVanishingPoint = commandLine.hasVanishingPoint;
+    if (commandLine.cameraHeightMeters > 0.0f)
+    {
+        app.groundPlane.normalCv = {0.0f, 1.0f, 0.0f};
+        app.groundPlane.d0 = -commandLine.cameraHeightMeters;
+        app.groundPlane.valid = true;
+    }
+    if (!commandLine.calibJsonPath.empty())
+    {
+        Calibration loaded;
+        std::string err;
+        if (loadCalibrationJson(commandLine.calibJsonPath, loaded, err))
+        {
+            std::string compatReason;
+            if (canApplyCalibrationToCamera(loaded, app.liveCameraId,
+                                            std::max(1, loaded.imageWidth),
+                                            std::max(1, loaded.imageHeight),
+                                            compatReason))
+            {
+                app.liveCalibration = loaded;
+                app.liveFocalLength = loaded.K.fx;
+                std::cout << "Loaded calibration JSON (" << calibrationSourceName(loaded.source)
+                          << ") for camera '" << app.liveCameraId << "' fx=" << loaded.K.fx << '\n';
+            }
+            else
+            {
+                std::cerr << "Rejected calibration JSON: " << compatReason << '\n';
+            }
+        }
+        else
+        {
+            std::cerr << err << '\n';
+        }
+    }
     app.mode = commandLine.startLive
         ? ViewMode::LiveReconstruction : ViewMode::Free;
     app.liveNavigation.target = {0.0f, 0.0f, -5.0f};
@@ -2185,7 +2352,7 @@ int main(int argc, char** argv)
         if (!app.imageTexture)
             std::cout << "No image loaded; free 3D grid is ready.\n";
         recomputeCalibration(app);
-        if (!app.liveFeed.start())
+        if (!app.liveFeed.start(commandLine.liveHost, commandLine.livePort))
             std::cerr << "Live feed could not start: "
                       << app.liveFeed.status() << '\n';
 
