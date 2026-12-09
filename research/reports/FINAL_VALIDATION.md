@@ -1,35 +1,72 @@
-# TerraVue Research Validation — Final Report (`FINAL_VALIDATION.md`)
+# TerraVue Implementation and Experimental-Readiness Audit
 
-## 1. Mission & Scope Compliance
-- Worked exclusively inside `e:\GRID_GL` (`https://github.com/Arpit80034a/Terravue_3dGrid.git`, commit `bae99a65f0008f74e8cfaa7f5535a4294c3f7082`).
-- Preserved all four OpenGL workspaces, existing CMake/CTest targets, `run_terravue.ps1`, and uncommitted baseline artifacts (`build-mingw/`, `terravue_scaled_depth.csv`).
-- Did not touch `E:\TerraVue_V1` or any external repository.
-- **Git branch note:** Creating `research/metric-validation` failed inside the sandbox (`fatal: cannot lock ref 'refs/heads/research/metric-validation'`); run `git checkout -b research/metric-validation` externally to commit these changes onto the validation branch.
+Audit date: 2026-12-10. Evidence is the current checkout, its tracked evaluation artifacts, and the attached 41-item readiness workbook. The original paper PDF and the referenced Antigravity master prompt were not available in this workspace/message; exact paper equations, claims, references, or master-prompt requirements therefore could not be independently checked. The workbook's task descriptions were used as the available checklist authority.
 
-## 2. Changed & Added Files
-### Production C++ / Python Fixes (Gate 1: M1–M4)
-- [perspective.h](file:///e:/GRID_GL/src/calibration/perspective.h) & [perspective.cpp](file:///e:/GRID_GL/src/calibration/perspective.cpp): Added shared `Calibration` metadata (`CameraIntrinsics K`, `CalibrationSource`, `cameraId`, `imageWidth/Height`, SO(3) & orthogonality diagnostics, `metricScaleValid=false`), `makeDefaultCalibration`, `makeCheckerboardCalibration`, `rescaleCalibration` (crop+resize), `canApplyCalibrationToCamera` (unrelated-camera guard), `backProjectPixel`/`projectPointCV`, and JSON load/save.
-- [depth.h](file:///e:/GRID_GL/src/geometry/depth.h) & [depth.cpp](file:///e:/GRID_GL/src/geometry/depth.cpp): Added explicit `DepthPolarity` & `computeDepthProxy`, weighted `fitScaleOnly`, `fitAffine`, `fitInverseDepth` ($1/Z = a r + b$), `intersectGroundPlaneRay`, `fitGroundPlaneAssisted` (Huber IRLS), `fitKnownObjectSize`, Euclidean range vs optical-axis $Z$ conversion, `DepthDisplayNormalizer` (`LegacyPercentile`, `Raw`, `FixedReference`, `Smoothed` with `reset()`), and `backProjectCalibratedDepth`.
-- [live_feed.h](file:///e:/GRID_GL/src/utils/live_feed.h) & [live_feed.cpp](file:///e:/GRID_GL/src/utils/live_feed.cpp): Added `TVF2` 56-byte header decoding alongside backwards-compatible `TVF1`, preserving `float32` `rawDepth`, `inferenceId`, `captureTimestampMs`, `inferenceTimestampMs`, and `isNewInference` deduplication.
-- [main.cpp](file:///e:/GRID_GL/src/main.cpp): Wired shared `liveCalibration` & `liveDepthFit` to reconstruction & CSV export; replaced hardcoded `width * 0.9f` (576 px) bypass with `activeLiveCalibration(app)`; added `--calib-json`, `--camera-id`, `--camera-height`, `--host`, `--port`, `--log-repeated-frames`; updated HUD to display active calibration source and `AU` vs `m` units; deduplicated repeated predictions in CSV export.
-- [metric_calibration.py](file:///e:/GRID_GL/src/realtime/metric_calibration.py) & [depth_worker.py](file:///e:/GRID_GL/src/realtime/depth_worker.py): Shared Python calibration/metric/normalization/uncertainty/semantic-reg module; upgraded worker to emit `TVF2` with raw `float32` depth, unique `inference_id`, monotonic timestamps, M3 normalization modes, and `--replay-image` / `--replay-dir` / `--wait-first-inference` support.
-- [CMakeLists.txt](file:///e:/GRID_GL/CMakeLists.txt), [geometry_tests.cpp](file:///e:/GRID_GL/tests/geometry_tests.cpp), [live_feed_integration_tests.cpp](file:///e:/GRID_GL/tests/live_feed_integration_tests.cpp): Expanded CTest suite to verify M1–M4 and live `TVF2` socket decoding.
+## Repository state
 
-### Research Infrastructure & Deliverables (`research/` & `.gitignore`)
-- [.gitignore](file:///e:/GRID_GL/.gitignore), [README.md](file:///e:/GRID_GL/research/README.md), [checklist_status.csv](file:///e:/GRID_GL/research/checklist_status.csv)
-- Config & Scripts: [default_eval.json](file:///e:/GRID_GL/research/configs/default_eval.json), [eval_cli.py](file:///e:/GRID_GL/research/scripts/eval_cli.py), [eval_calib_suite.py](file:///e:/GRID_GL/research/scripts/eval_calib_suite.py), [eval_depth_suite.py](file:///e:/GRID_GL/research/scripts/eval_depth_suite.py), [eval_metrics.py](file:///e:/GRID_GL/research/scripts/eval_metrics.py), [dataset_adapters.py](file:///e:/GRID_GL/research/scripts/dataset_adapters.py), [plot_cairo.py](file:///e:/GRID_GL/research/scripts/plot_cairo.py), [capture_annotate.py](file:///e:/GRID_GL/research/scripts/capture_annotate.py)
-- Tests: [test_m1_m4_and_replay.py](file:///e:/GRID_GL/research/tests/test_m1_m4_and_replay.py), [test_eval_pipeline.py](file:///e:/GRID_GL/research/tests/test_eval_pipeline.py)
-- Reports & Protocols: [PAPER_RESULTS.md](file:///e:/GRID_GL/research/reports/PAPER_RESULTS.md), [W1_W7_PAPER_EVIDENCE.md](file:///e:/GRID_GL/research/reports/W1_W7_PAPER_EVIDENCE.md), [E8_COLLECTION_PROTOCOL.md](file:///e:/GRID_GL/research/reports/E8_COLLECTION_PROTOCOL.md), [R7_USER_STUDY_PROTOCOL.md](file:///e:/GRID_GL/research/reports/R7_USER_STUDY_PROTOCOL.md)
+- Repository: `https://github.com/Arpit80034a/Terravue_3dGrid.git`
+- Branch: `main`
+- Remote: `origin` = `https://github.com/Arpit80034a/Terravue_3dGrid.git`
+- HEAD and `origin/main`: `02e80a02e49dea7bfe8e6cfaa7f5535a4294c3f7082` (HEAD is equal to origin; `git rev-list --left-right --count origin/main...HEAD` returned `0 0`).
+- Parent commit: `bae99a65f0008f74e8cfaa7f5535a4294c3f7082` (`working_draft`).
+- At audit start the tracked worktree was clean. Research scripts, result tables and previous reports were already committed in `02e80a0`; there were no pre-existing uncommitted or untracked non-ignored research files. The generated audit changes are local and uncommitted; see [GIT_UPDATE_REPORT.md](GIT_UPDATE_REPORT.md).
+- The manifests and report metadata identify `bae99a6`, not the current source snapshot. Some experiment outputs were generated while the implementation changes were uncommitted. Their numerical values are useful as attributed pilot evidence, but they are not reproducibly bound to the committed `02e80a0` tree until rerun with fresh manifests.
 
-## 3. Final Verification Test Results
-- **CTest (`build-research`):** `2/2` suites passed (`terravue_geometry_tests` in 0.04s, `terravue_live_feed_tests` in 0.14s; total 0.19s).
-- **Python baseline unit tests (`tests/`):** `2/2` passed (`test_live_depth_worker.py`).
-- **Python research & replay tests (`research/tests/`):** `7/7` passed (`test_m1_m4_and_replay.py` + `test_eval_pipeline.py`, including live `depth_worker.py --replay-image` `TVF2` socket end-to-end).
+## Implemented code and integration verdict
 
-## 4. Exact Blockers & Required Human Actions
-1. **External Benchmarks (`E1` YorkUrban/NYU-VP, `E3–E7` NYU Depth V2/KITTI, `R3` DIODE/ETH3D/iBims-1, `E6` zero-shot metric models):** Offline CPU environment has no local benchmark datasets or external metric checkpoints. Action: download datasets/weights, set `TERRAVUE_*_DIR` environment variables, and re-run `eval_cli.py`.
-2. **Real Physical Webcam Dataset (`E8`):** Requires 30+ user-measured scenes (0.5–5 m) + checkerboard calibration following [E8_COLLECTION_PROTOCOL.md](file:///e:/GRID_GL/research/reports/E8_COLLECTION_PROTOCOL.md).
-3. **GPU Benchmarks (`E9` GPU) & Live Webcam Stability (`E10` live 60–120s):** No CUDA GPU detected (`torch.cuda.is_available() == False`) and live webcam capture requires user hardware/permissions.
-4. **User Study (`R7`):** Requires 5–10 human participants and institutional ethics approval per [R7_USER_STUDY_PROTOCOL.md](file:///e:/GRID_GL/research/reports/R7_USER_STUDY_PROTOCOL.md).
-5. **Workbook Copy (`.xlsx`):** `Terravue_Readiness_Checklist.xlsx` was supplied in prompt context rather than as a local `.xlsx` file on disk (`openpyxl` is also not installed offline); all 41 statuses are tracked in [checklist_status.csv](file:///e:/GRID_GL/research/checklist_status.csv). Provide the local `.xlsx` path if you want a separate updated workbook generated.
-6. **Optional Remote Sensing (`RS1–RS5`):** Deferred to future work per Gate 5 so terrestrial conference validation is not blocked.
+The prior implementation has not been restarted or duplicated. It adds `src/realtime/metric_calibration.py` and changes the existing calibration, depth, app, worker, live-feed, CMake, and test files. The exact file inventory is in [GIT_UPDATE_REPORT.md](GIT_UPDATE_REPORT.md).
+
+| Checklist fix | Verified code | Connected to functioning live app? | Verdict |
+|---|---|---|---|
+| M1 inverse-depth / metric depth | C++ and Python provide inverse-depth fitting, scale/affine fitting, and calibrated back-projection. TVF2 carries raw float depth. | **No, not by default.** `App::liveDepthFit` defaults to `LegacyAU`; no code assigns a fitted model. `backProjectCalibratedDepth` then uses the 8-bit proximity fallback and the old arbitrary-unit mapping. | In progress; original requirement not satisfied. |
+| M2 VP-derived intrinsics | C++ VP solver, shared calibration data, persistence, resize and camera compatibility checks exist. | **Not demonstrated and not reachable in the standard flow.** The photo calibration is tagged with a `photo:` camera ID, while the live camera uses `webcam:0`; the compatibility guard rejects cross-camera use. A matching calibration JSON can be loaded, but no end-to-end live VP result was produced. | In progress; original requirement not satisfied. |
+| M3 temporal normalization | TVF2 inference IDs/timestamps, de-duplication, normalization modes and smoothing exist. | **Partially.** The worker defaults to `legacy_percentile`; the live app's default depth fit consumes the 8-bit proximity buffer. The implementation therefore retains the behavior the checklist says to remove or justify. | In progress; original requirement not satisfied. |
+| M4 metric scale | Scale-only, affine, inverse-depth, ground-plane, and known-object-size helper functions exist and are unit-tested. | **No.** `liveDepthFit` is never assigned. `--camera-height` only populates `app.groundPlane`; the plane is not passed into a live fit. No reference-entry/fit workflow is wired to reconstruction. | In progress; original requirement not satisfied. |
+
+These are functional integration gaps, not just missing benchmark data. Passing helper tests does not establish that the normal app uses those helpers.
+
+## Automated verification run for this audit
+
+Run on the current checkout with its existing environment:
+
+| Command | Result |
+|---|---|
+| `cmake --build build-research --parallel 4` | Current C++ application and test targets rebuilt successfully. Compiler emitted vendored GLM `[[nodiscard]]`-attribute warnings under the configured compiler; no build errors. |
+| `ctest --test-dir build-research --output-on-failure` | 2/2 CTest targets passed: geometry and live-feed integration. |
+| `.\.terravue-venv\Scripts\python.exe -m unittest discover -s tests -v` | 2/2 application Python tests passed. |
+| `.\.terravue-venv\Scripts\python.exe -m unittest discover -s research\tests -v` | 7/7 research/evaluation/replay tests passed. |
+
+The full console output is the audit execution record, not a new experiment result. Existing tracked logs include `research/results/final_ctest.log`, `final_py_unit.log`, and `final_py_research.log`; their contents predate this audit. Focused test source is in `tests/` and `research/tests/`. These tests cover helpers, metrics and a TVF2 replay path; they do not prove the four corrections are activated in the interactive live application.
+
+## Checklist completion
+
+The verified item-by-item evidence, per-task implementation/testing/experiment status, numeric results, source/test/result paths, remaining work, blockers, and original-requirement verdict are in [checklist_status.csv](../checklist_status.csv). The workbook copy is `research/Terravue_Readiness_Checklist_verified.xlsx`.
+
+| Category | Done | In progress | Blocked | Not started | Summary |
+|---|---:|---:|---:|---:|---|
+| M1-M4 Method fixes | 0/4 | 4 | 0 | 0 | Helpers exist; live app remains on default legacy path. |
+| E1-E10 Core experiments | 1/10 | 7 | 2 | 0 | E2 synthetic robustness is complete; external/physical/live experiments are incomplete. |
+| A1-A8 Ablations | 0/8 | 8 | 0 | 0 | Rendered synthetic pilots only; no required real RGB-D dataset run. |
+| R1-R7 Additional validation | 2/7 | 3 | 2 | 0 | R2 and synthetic R5 evaluation done; real RGB-D/generalization/user-study work remains. |
+| RS1-RS5 Remote sensing | 0/5 | 0 | 0 | 5 | No extension experiments implemented or run. |
+| W1-W7 Paper preparation | 0/7 | 7 | 0 | 0 | Supporting notes exist; no source manuscript was available to edit or verify. |
+| **Total** | **3/41** | **29** | **4** | **5** | **Not ready for experimental-completion or paper-submission claims.** |
+
+### Workshop-minimum eight tasks
+
+The workbook flags E1, E3, E4, E8, E9 and A1-A3. **0/8 are Done.** E1/E3/E4/E9 and A1-A3 are In progress; E8 is Blocked pending measured physical scenes. Synthetic pilots do not satisfy the checklist's real benchmark/real RGB-D/physical-data requirements.
+
+## Data/evidence classification
+
+- **Synthetic controlled experiments:** E1 manual/automatic VP accuracy; E2 line-noise robustness; E3-E5/E7 calibration/reference/geometry pilots; A1-A8; R1 point-cloud metrics; R2 focal sensitivity; R5 uncertainty; failure cases. These are not benchmark-dataset results.
+- **Real model inference on synthetic renders:** Depth Anything V2 Small predictions (and a SegFormer output for the semantic ablation) were applied to controlled rendered scenes. This makes the inference real, not the scenes or labels.
+- **Real image without ground truth:** `texture/input.jpg` was used for raw output/polarity/clipping inspection. It cannot establish depth accuracy.
+- **CPU performance:** Local CPU inference timings are measured for the specified model and host; no GPU or live capture/render latency was measured.
+- **Replay pilot:** E10 uses repeated static-image replay with perturbation; it is not the required 1-2 minute physical static-camera sequence.
+- **Not run:** York Urban, NYU-VP, NYU Depth V2, KITTI, DIODE, ETH3D, iBims-1, GAMUS, physical tape/laser measurements, GPU performance, and participant study. E6's audit JSON explicitly says published model numbers were not substituted.
+
+## Publication readiness
+
+The only candidate numbers currently support **clearly labeled controlled synthetic analyses** (E2; rendered E3-E5/E7; A1-A8; R2/R5), and a **host-specific CPU inference speed statement** (E9) if its exact machine/software protocol is restored. The E5 result is particularly important as a scoped negative: synthetic geometry helps at two references but degrades at larger budgets. R5 is an under-coverage result, not calibrated uncertainty.
+
+None of these establish the paper's headline real-world metric-depth, reference-efficiency, live VP, or camera-system claims. No NYU/KITTI/York/physical measurement result is present. Avoid presenting proposed features, synthetic pilots, or unverified draft-paper figures as completed real-world validation. Before any claim, rerun with a clean current commit, retain fixed splits and manifests, wire the four fixes to the app, and collect real ground-truth data. See [PAPER_RESULTS.md](PAPER_RESULTS.md) and [REMAINING_TASKS.md](REMAINING_TASKS.md).
