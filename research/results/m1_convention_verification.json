@@ -1,8 +1,8 @@
 {
   "model_id": "depth-anything/Depth-Anything-V2-Small-hf",
   "synthetic_rooms_tested": 4,
-  "pearson_corr_raw_vs_inv_Z_mean": 0.932407281463184,
-  "pearson_corr_raw_vs_Z_mean": -0.9534849991579935,
+  "pearson_corr_raw_vs_inv_Z_mean": 0.7419085916622047,
+  "pearson_corr_raw_vs_Z_mean": -0.7405045462675187,
   "zero_or_clipped_disparity_fraction_synth": 0.00015299479166666668,
   "real_input_jpg_640x480": {
     "min": -0.2817724049091339,
@@ -11,7 +11,7 @@
     "p2": 0.0,
     "p98": 2.5039362764358524,
     "zero_fraction": 0.3289615885416667,
-    "inference_ms": 406.14279999863356
+    "inference_ms": 258.3270999894012
   },
   "conclusion": "DA-V2 Small outputs non-negative relative inverse depth (disparity-like: positive correlation with 1/Z, negative correlation with Z; sky/far pixels can clip to 0.0)."
 }

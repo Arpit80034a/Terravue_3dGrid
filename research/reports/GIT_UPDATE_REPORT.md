@@ -1,53 +1,60 @@
 # Git and Research Update Report
 
-## Repository identity and comparison
+## Repository state
 
-- Git remote `origin`: `https://github.com/Arpit80034a/Terravue_3dGrid.git`
-- Branch: `main`
-- Latest commit: `02e80a02e49dea7bfe8e6cfaa7f5535a4294c3f7082` (`research update`)
-- Parent: `bae99a65f0008f74e8cfaa7f5535a4294c3f7082` (`working_draft`)
-- `origin/main` points to the same HEAD. Ahead/behind count is `0/0`; there are no committed local changes to push relative to `origin/main`.
-- At audit start, tracked/unignored files were clean. The previous implementation and research updates were committed and present on `origin/main`.
+- Repository: `https://github.com/Arpit80034a/Terravue_3dGrid.git`
+- Branch: `main`; `origin` fetch/push URL matches the repository above.
+- Local HEAD: `506962448374979ca21f0825867b25fc721e67a7` (`Integrate live metric calibration workflow`).
+- `origin/main`: `6844ea27f29fc0d28a0c73d3846aba6e82bc192a` (`research update_2`).
+- Local branch is one commit ahead and zero behind its upstream. The implementation is committed locally; no push was attempted.
+- The new all-suite experiment outputs and refreshed audit artifacts remain uncommitted in the worktree. No unrelated source edits were made after the implementation commit.
+- The workspace contains the existing verified workbook copy; a separate original `Terravue_Readiness_Checklist.xlsx` was not present in the repository tree.
 
-## Existing implementation update in HEAD
+## Implementation commit inventory
 
-Relative to the parent commit, `02e80a0` includes the implementation and research package; 88 paths changed. Newly added code modules/tools/tests:
+The implementation was committed before the publication-suite rerun, as required. Relative to its parent, `5069624` adds/modifies the following application and research code:
 
-- `src/realtime/metric_calibration.py` - calibration, metric depth fitting, normalization and uncertainty helpers.
-- `research/scripts/capture_annotate.py`, `dataset_adapters.py`, `eval_calib_suite.py`, `eval_cli.py`, `eval_depth_suite.py`, `eval_metrics.py`, `plot_cairo.py`.
-- `research/tests/test_eval_pipeline.py`, `research/tests/test_m1_m4_and_replay.py`.
-- `tests/live_feed_integration_tests.cpp`.
+- **New modules/resources:** `src/geometry/reference_io.cpp`, `src/geometry/reference_io.h`, `research/DATASET_RUNBOOK.md`, `research/notebooks/colab_model_eval.ipynb`, `research/scripts/eval_model_manifest.py`, and `research/tests/test_external_model_eval.py`.
+- **Modified application and build files:** `CMakeLists.txt`, `run_terravue.ps1`, `src/main.cpp`, `src/graphics/renderer.cpp`, `src/graphics/renderer.h`, `src/realtime/depth_worker.py`, `src/utils/live_feed.cpp`, and `src/utils/live_feed.h`.
+- **Modified integration, test, and protocol files:** `research/README.md`, `research/reports/E8_COLLECTION_PROTOCOL.md`, `research/tests/test_m1_m4_and_replay.py`, `tests/geometry_tests.cpp`, and `tests/live_feed_integration_tests.cpp`.
 
-Existing files modified:
+The changes integrate raw TVF2 predictions with explicit metric/relative reconstruction, live VP capture and K selection, stable display modes and inference identity, physical-reference/ground-plane fitting and metric exports, plus ZoeDepth execution support. The runbook, manifest evaluator, and Colab notebook enable experiments but are not results.
 
-- `.gitignore`, `CMakeLists.txt`.
-- `src/calibration/perspective.cpp`, `src/calibration/perspective.h`.
-- `src/geometry/depth.cpp`, `src/geometry/depth.h`.
-- `src/main.cpp`.
-- `src/realtime/depth_worker.py`.
-- `src/utils/live_feed.cpp`, `src/utils/live_feed.h`.
-- `tests/geometry_tests.cpp`.
+## Rerun artifacts and local changes
 
-The same commit also adds manifests, reports, experiment CSV/JSON/figures and updates `research/checklist_status.csv`. It changes generated/local artifacts: `build-mingw/Testing/Temporary/CTestCostData.txt`, `build-mingw/Testing/Temporary/LastTest.log`, `src/realtime/__pycache__/depth_worker.cpython-312.pyc`, and `terravue_scaled_depth.csv`. These should be considered for future repository hygiene; they are not new audit implementation.
+The full synthetic suite was rerun with command `research\scripts\eval_cli.py --suite all` against commit `506962448374979ca21f0825867b25fc721e67a7`. [`manifest_all.json`](../manifests/manifest_all.json) records the exact commit, seed, environment, model revisions, configuration, and aggregate output path.
 
-## Research file classification
+The experiment rerun regenerated or changed:
 
-- **Previously committed:** all tracked `research/` scripts, manifests, result summaries/trials, figures, failure examples, protocols and prior reports are in `02e80a0`, which equals `origin/main`.
-- **Pre-existing uncommitted/untracked research files at audit start:** none (non-ignored); the tracked worktree was clean.
-- **Ignored, local-only:** 12 `research/results/cache/*.npy` inference arrays (about 3.69 MB), Python `__pycache__` directories, and `.terravue-venv`. These are not pushed and should stay out of version control.
-- **Generated by this audit and currently uncommitted:** `research/checklist_status.csv`, `research/reports/FINAL_VALIDATION.md`, `PAPER_RESULTS.md`, `REMAINING_TASKS.md`, `GIT_UPDATE_REPORT.md`, and `research/Terravue_Readiness_Checklist_verified.xlsx`.
-- No commit was created and no push was attempted. Thus these audit files are not on GitHub yet; authorization is required before any push.
+- Modified figures: `research/figures/e2_rejection_rate_vs_noise.pdf`, `e2_rotation_error_vs_noise.pdf`, `e4_e5_rmse_vs_budget_synthetic.pdf/.png/.svg`, and `r2_focal_sensitivity.pdf`.
+- Modified result files: `research/results/a1_a8_ablations_synthetic_rendered.csv`, `e1_synthetic_per_scene.csv`, `e3_e4_e5_summary_synthetic_rendered.csv`, `e3_e4_e5_trials_synthetic_rendered.csv`, `e7_oracle_synthetic_rendered.csv`, `e9_latency_raw_timestamps.csv`, `e9_latency_summary.csv`, `m1_convention_verification.json`, and `r5_uncertainty_validation.csv`.
+- Modified failure example: `research/results/failure_examples/r4_tilted_horizon_38deg_rgb.png`.
+- New untracked provenance/results: [`manifest_all.json`](../manifests/manifest_all.json) and [`eval_summary_all.json`](../results/eval_summary_all.json).
+- Refreshed audit artifacts: `research/checklist_status.csv`, `research/Terravue_Readiness_Checklist_verified.xlsx`, and `research/reports/FINAL_VALIDATION.md`, `PAPER_RESULTS.md`, `REMAINING_TASKS.md`, `GIT_UPDATE_REPORT.md`, and `W1_W7_PAPER_EVIDENCE.md`.
 
-## Recommended concise commit summary
+These are intended research deliverables, not datasets or model weights. They have not been staged or committed. Build outputs, the local virtual environment, cached arrays, and model checkpoints are not included in the requested audit deliverables.
+
+The one unpushed commit `5069624` also contains the implementation and research resources listed above; it is ahead of `origin/main`. The current result/report artifacts are additional unstaged, uncommitted changes. There are no staged changes.
+
+## Research status in one view
+
+- The synthetic rerun is provenance-bound to the implementation commit; it is not evidence from NYU/KITTI/York/NYU-VP or physical scenes.
+- Checklist status remains 3 Done, 29 In progress, 4 Blocked, and 5 Not started. Workshop minimum: 0/8 Done.
+- No benchmark datasets, physical measurement set, GPU run, live static-camera recording, or participant study was produced.
+- Original manuscript/master prompt were not available, so paper-specific editing remains unverifiable.
+
+## Suggested commit summary
 
 ```text
-Add evidence-based TerraVue readiness audit
+Refresh TerraVue synthetic evidence and readiness audit
 
-Reconcile all 41 checklist items against current code, tests, and experiment artifacts.
-Document live M1-M4 integration gaps, dataset limitations, publication-safe results,
-remaining actions, Git provenance, and add an evidence-updated checklist workbook.
+Bind the synthetic suite rerun to the finalized implementation commit and
+reconcile all 41 checklist items, publication-safe results, remaining work,
+Git provenance, and the verified Excel checklist. Preserve the distinction
+between tested implementation, synthetic evidence, and missing real-data or
+physical validation.
 ```
 
 ## Push readiness
 
-The audit deliverables are suitable for a review commit after the final verification below; they do not contain datasets, model weights, credentials, or the local environment/cache. The implementation is **not experimentally ready for a workshop submission**: the flagged minimum is 0/8 Done, the core real datasets and physical measurements are absent, and the production live path still defaults to LegacyAU. No GitHub push will be made without explicit authorization.
+The implementation commit is locally committed and automated tests passed. The refreshed experiment outputs and audit deliverables are **not yet committed**; review and commit those intended files before publishing the branch. The code can be pushed for review with explicit authorization, but the project is not experimentally ready for workshop or paper-completion claims. No push or commit of the refreshed artifacts was performed in this audit.

@@ -1,0 +1,73 @@
+{
+  "tag": "all",
+  "timestamp_utc": "2026-12-09T22:16:04.292835+00:00",
+  "git_commit": "506962448374979ca21f0825867b25fc721e67a7",
+  "command": "research\\scripts\\eval_cli.py --suite all",
+  "python": "3.12.6 (tags/v3.12.6:a4a2d2b, Sep  6 2024, 20:11:23) [MSC v.1940 64 bit (AMD64)]",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "torch": "2.3.1+cpu",
+  "cuda_available": false,
+  "numpy": "1.26.4",
+  "config": {
+    "seed": 20261209,
+    "model_id": "depth-anything/Depth-Anything-V2-Small-hf",
+    "model_revision": "5426e4f0f36572d16453bbda7a8389317b1bef99",
+    "seg_model_id": "nvidia/segformer-b2-finetuned-ade-512-512",
+    "seg_model_revision": "de01bae28967510f9ddd496c60a969357195400c",
+    "inference_size": 224,
+    "synthetic_suite": {
+      "n_scenes": 12,
+      "width": 320,
+      "height": 240
+    },
+    "e2_noise_sigmas_px": [
+      0.0,
+      0.5,
+      1.0,
+      2.0,
+      3.0,
+      5.0
+    ],
+    "e2_trials_per_level": 100,
+    "e4_budgets": [
+      1,
+      2,
+      4,
+      8,
+      16,
+      32
+    ],
+    "e4_trials": 20,
+    "e4_target_rmse_m": 0.5,
+    "e4_heldout_count": 400,
+    "e9_resolutions": [
+      [
+        320,
+        240
+      ],
+      [
+        640,
+        480
+      ],
+      [
+        1280,
+        720
+      ]
+    ],
+    "e9_warmup": 3,
+    "e9_runs": 12,
+    "e10_replay_frames": 25,
+    "r2_focal_perturb_pcts": [
+      -30.0,
+      -20.0,
+      -10.0,
+      0.0,
+      10.0,
+      20.0,
+      30.0
+    ]
+  },
+  "outputs": {
+    "summary_json": "E:\\GRID_GL\\research\\results\\eval_summary_all.json"
+  }
+}

@@ -1,6 +1,6 @@
-# TerraVue Paper Evidence Package (W1–W7)
+# TerraVue Paper Evidence Package (W1-W7)
 
-> **Scope & Authorship Note:** Preserves the author list from [TerraVue (1).pdf](file:///e:/GRID_GL/TerraVue%20(1).pdf) (Arpit Suman, Ashi Dubey, and Geetanjali Bhola, Department of Computer Science and Engineering, Faculty of Technology, University of Delhi). No paper submission or acceptance is claimed; all tables below report only executed runs from this repository.
+> **Scope & provenance note:** The original manuscript and Antigravity master prompt were not present in the workspace; author, page, equation, citation, and drafting-note references below are unverified working notes, not edits to the paper. Earlier numeric fragments in this file are historical and superseded by [`PAPER_RESULTS.md`](PAPER_RESULTS.md), whose current synthetic rerun is bound to implementation commit `506962448374979ca21f0825867b25fc721e67a7`. No paper submission or acceptance is claimed.
 
 ---
 
@@ -14,7 +14,7 @@
 | **Depth Pro / UniDepth / Metric3D v2** | Monocular RGB (or canonical camera) | Metric depth / 3D point map (m) + optional $K$ | Large-scale metric multi-camera training | Learned camera priors / canonicalization | Lit. baselines (E6 blocked offline) |
 | **Caprile & Torre / Criminisi et al.** | Perspective lines / orthogonal VPs + known reference heights | $K, R$ and single-view metrology | None (closed-form projective geometry) | Orthogonality, ground plane, cross-ratio | Caprile & Torre, IJCV 1990; Criminisi et al., IJCV 2000 [2] |
 | **Depth2Elevation / RDAH-Net** | Aerial RGB (+ DEM/height supervision in training) | Absolute DSM / nDSM height (m) | Supervised aerial height fine-tuning | Cross-modal / scale modulation | Hong et al., TGRS 2025 [11]; Jiang et al., Remote Sens. 2026 [12] |
-| **TerraVue (This Work, Fixed M1–M4)** | Monocular RGB + relative DA-V2 + VPs/checkerboard $K$ + $n_r \ge 1$ sparse metric refs (+ optional $h_c$ & ground pixels) | Calibrated $K, R$ + metric depth $Z$ (m) + OpenGL 3D point cloud | None (frozen `Depth-Anything-V2-Small-hf`) | Orthogonal VPs, $1/Z = ar+b$, ground-plane intersection $Z = -d_0/(n^T K^{-1} p)$ | Implemented in `src/` & `research/` |
+| **TerraVue (current implementation; physical validation pending)** | Monocular RGB + relative DA-V2 + selected camera intrinsics + sparse metric references (+ optional camera height/ground pixels) | Calibrated camera geometry and optional metric depth/point cloud when a valid fit is active | Frozen `Depth-Anything-V2-Small-hf` in the current workflow | VP calibration, inverse-depth fit, optional ground-plane constraints | Implemented/tested in `src/`; no physical validation |
 
 ---
 
@@ -87,37 +87,34 @@
    - **Fig. 11 (p. 17)** and **Fig. 16 (p. 37)** are identical screenshots of the TerraVue V2 live indoor bottle/chessboard scene.
 3. **Incorrect figure cross-reference:**
    - **Page 37 Sec. XVI-C** states *"Figs.15 and Fig.16 illustrate representative qualitative reconstruction results..."*, whereas **Fig. 15** is the CTest terminal screenshot.
-4. **Leftover drafting notes & unsupported confidence:**
-   - **Page 37 Sec. XVI-C:** leftover TODO sentence *"Representative screenshots should be selected from actual execution of the application across indoor and outdoor scenes."*
-   - **Page 37 Sec. XVII:** typo *"depth learned ,"*.
-   - **Page 16 Table II:** `Reported confidence: 92%` is an uncalibrated UI heuristic and must be removed from quantitative claims (and replaced by calibrated uncertainty metrics NLL / $C_{95}$, which we found in R5 currently under-cover at $C_{95} = 23.9\%$ under naive $\sigma_r = 0.05$ propagation).
+4. **Drafting notes and confidence:** The previously listed page/section errors and `Reported confidence: 92%` could not be checked because the manuscript was unavailable. The current R5 synthetic rerun reports empirical $C_{95}=19.56\%$ for a nominal 95% interval (NLL `48.451`; coverage error `0.754`); do not characterize this as calibrated uncertainty.
 
 ---
 
 ## W7 — Honest Negative Results & Limitations to Report
 
-1. **Crossover in Geometry-Assisted Calibration (E5):** Ground-plane constraints dramatically improve ultra-sparse calibration ($n_r = 1$: unidentifiable $\to 1.408\text{ m}$ RMSE; $n_r = 2$: $2.608 \to 1.094\text{ m}$, $G_{\text{ref}} = +58.05\%$, $p = 0.0049$), **but hurt slightly at $n_r \ge 8$ ($G_{\text{ref}} = -15.8\%$ to $-8.1\%$, $p = 0.11$)** when floor-concentrated plane rays bias the global $(a, b)$ fit relative to well-distributed direct references.
+1. **Geometry-assisted calibration (E5):** On the current synthetic rerun, ground-plane assistance changed RMSE from `4.090` to `1.656 m` at $n_r=2$ (`G_ref=+59.53%`, $p=0.00098$), from `2.588` to `1.599 m` at $n_r=4$ (`+38.23%`, $p=0.0210`), and from `1.765` to `1.504 m` at $n_r=8` (`+14.77%`, $p=0.0122`). The gain fell to `+0.38%` at 16 references and reversed at 32 (`-4.47%`; no p-value reported). This synthetic crossover needs real-data validation.
 2. **Automatic LSD+RANSAC Fragility (E1):** On controlled Manhattan scenes, automatic LSD+RANSAC failed in **37.5% (3/8)** of scenes and yielded `37.13%` mean $E_f$, vs **0% failure** for manual/oracle perspective lines—demonstrating why interactive line supervision remains necessary in complex/low-contrast scenes.
-3. **Naive Uncertainty Under-Coverage (R5):** First-order analytical propagation with constant $\sigma_r = 0.05$ achieved only **$C_{95} = 23.9\%$** empirical coverage ($E_{\text{coverage}} = 0.711$, $\text{NLL} = 18.97$), because DA-V2 errors are dominated by spatially correlated bias rather than i.i.d. pixel noise.
+3. **Naive Uncertainty Under-Coverage (R5):** First-order analytical propagation with constant $\sigma_r = 0.05$ achieved only **$C_{95}=19.56\%$** empirical coverage (`E_coverage=0.754`, `NLL=48.451`) in the current synthetic rerun. This is a negative under-coverage result; its cause has not been established by the reported experiment.
 4. **Sky / Zero-Disparity Clipping (M1/R4):** On `texture/input.jpg`, **32.90%** of pixels had `raw_r <= 1e-4` (with `min = -0.282`), breaking naive `1/r` depth proxies unless masked/modeled directly in inverse-depth space.
-5. **External Dataset & Hardware Scope:** NYU Depth V2, KITTI, York Urban DB, NYU-VP, E6 metric models, E8 physical measurements, and R7 user study are implemented as runnable scripts/adapters and explicitly marked **Blocked / In progress** pending datasets, GPU/checkpoints, and human collection.
+5. **External Dataset & Hardware Scope:** NYU Depth V2, KITTI, York Urban DB, NYU-VP, E6 model comparisons, E8 physical measurements, and R7 user study have not been run. Dataset staging guidance and evaluation utilities exist, but the adapters do not replace official-format dataset preparation; no external benchmark results are available.
 
 ---
 
 ## Evidence-Backed LaTeX Table Fragments (Measured Runs Only)
 
-### Table A: E3/E4/E5 Depth Calibration & Reference Efficiency (Controlled Rendered Suite + Real DA-V2 Small, $N=12$ scenes $\times 20$ trials)
+### Table A: E3/E4/E5 Depth Calibration & Reference Efficiency (12 synthetic rendered scenes, 20 trials per budget)
 ```latex
 \begin{tabular}{lcccccc}
 \toprule
 Method & $n_r=1$ & $n_r=2$ & $n_r=4$ & $n_r=8$ & $n_r=16$ & $n_r=32$ \\
 \midrule
-Scale-only (proxy $1/r$) & 10.170 & 7.833 & 5.818 & 4.153 & 3.397 & 3.120 \\
-Affine (proxy $1/r$) & --- (100\% fail) & 5.650 & 3.016 & 1.710 & 1.212 & 1.047 \\
-Inverse-depth ($1/Z=ar+b$) & --- (100\% fail) & 2.608 & 1.153 & \textbf{0.787} & \textbf{0.665} & \textbf{0.637} \\
-Inv-depth + Ground plane & \textbf{1.408} & \textbf{1.094} & \textbf{1.019} & 0.911 & 0.753 & 0.688 \\
+Scale-only & 11.405 & 8.661 & 6.340 & 4.642 & 3.791 & 3.569 \\
+Affine & --- (unidentifiable) & 7.983 & 4.217 & 2.311 & 1.668 & 1.571 \\
+Inverse-depth ($1/Z=ar+b$) & --- (unidentifiable) & 4.090 & 2.588 & \textbf{1.765} & \textbf{1.457} & \textbf{1.400} \\
+Inv-depth + Ground plane & 1.735 & \textbf{1.656} & \textbf{1.599} & \textbf{1.504} & \textbf{1.452} & 1.463 \\
 \midrule
-$G_{\text{ref}}$ (\%) & N/A & \textbf{+58.1\%} ($p=0.0049$) & +11.6\% & $-$15.8\% & $-$13.2\% & $-$8.1\% \\
+$G_{\text{ref}}$ (\%) & N/A & \textbf{+59.53\%} ($p=0.00098$) & \textbf{+38.23\%} ($p=0.0210$) & \textbf{+14.77\%} ($p=0.0122$) & +0.38\% & $-$4.47\% \\
 \bottomrule
 \end{tabular}
 ```
@@ -128,9 +125,9 @@ $G_{\text{ref}}$ (\%) & N/A & \textbf{+58.1\%} ($p=0.0049$) & +11.6\% & $-$15.8\
 \toprule
 Resolution & Mean Inf. (ms) & Std (ms) & $P_{95}$ (ms) & Unique FPS & Peak RSS (MB) \\
 \midrule
-$320\times 240$ & 321.85 & 1.57 & 324.35 & 3.11 & 552.8 \\
-$640\times 480$ & 333.27 & 10.93 & 355.71 & 3.00 & 556.8 \\
-$1280\times 720$ & 467.14 & 17.32 & 497.99 & 2.14 & 605.4 \\
+$320\times 240$ & 174.13 & 17.25 & 200.55 & 5.74 & 565.4 \\
+$640\times 480$ & 175.20 & 10.61 & 196.03 & 5.71 & 569.4 \\
+$1280\times 720$ & 267.69 & 36.17 & 338.20 & 3.74 & 619.2 \\
 \bottomrule
 \end{tabular}
 ```

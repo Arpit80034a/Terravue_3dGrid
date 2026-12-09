@@ -1,54 +1,56 @@
 # TerraVue Results: Evidence and Publication Limits
 
-This report distinguishes measured artifact values from proposed work. Unless stated otherwise, the experiment CSV/JSON artifacts are synthetic controlled-scene results and are not measurements on NYU, KITTI, York Urban, or a physical calibration set. The repository manifests cite parent commit `bae99a65f0008f74e8cfaa7f5535a4294c3f7082`, while the current source is `02e80a02e49dea7bfe8e6cfaa7f5535a4294c3f7082`; rerun before making reproducibility claims.
+Evidence refreshed from the complete synthetic suite rerun against implementation commit `506962448374979ca21f0825867b25fc721e67a7`. The provenance record is [`manifest_all.json`](../manifests/manifest_all.json), and the combined output is [`eval_summary_all.json`](../results/eval_summary_all.json). These results are synthetic or host-specific; no NYU, KITTI, York Urban, NYU-VP, GPU, physical-measurement, or participant experiment was run.
 
-## Results that exist
+## Results with current provenance
 
-### M1 raw-depth convention check
+### M1 raw-depth convention
 
-`research/results/m1_convention_verification.json` records four controlled rendered rooms with Pearson correlation `corr(r, 1/Z) = +0.9324` and `corr(r, Z) = -0.9535` for Depth Anything V2 Small output `r`. The repository image `texture/input.jpg` has min `-0.2818`, max `2.6759`, and `32.90%` nonpositive/clipped values; the reported single-frame CPU inference was `406.14 ms`. This supports the polarity observation and warns against unmasked `1/r`; it is not metric-depth accuracy. The report's live code audit finds that the application still defaults to `LegacyAU`.
+The Depth Anything V2 Small output had mean Pearson correlation `corr(r, 1/Z)=+0.7419` and `corr(r, Z)=-0.7405` across four synthetic rooms. For `texture/input.jpg`, the raw prediction ranged from `-0.2818` to `2.6759`, with `32.90%` zero/nonpositive values and an inference time of `258.33 ms`. This supports a disparity-like polarity warning and the need to reject invalid inverse-depth inputs; it is not metric-depth accuracy. The four-room result is a synthetic convention check, not a held-out benchmark.
 
 ### E1-E2 camera calibration
 
-- **E1, synthetic only** (`e1_synthetic_per_scene.csv`, `eval_summary_calib.json`): eight scenes. Manual/oracle lines succeed in 8/8, with mean `Ef=1.56e-11%`, `Ec=2.37e-10 px`, `ER=2.13e-7 deg`, and `2.48 ms`. Automatic LSD/RANSAC succeeds in 5/8 (37.5% failure); among successes mean `Ef=37.13%`, `Ec=538.32 px`, and `ER=10.82 deg`, with `191.81 ms` mean runtime. The oracle figures are a controlled upper bound, not a real calibration benchmark. York Urban and NYU-VP were not available.
-- **E2, synthetic noise sweep** (`e2_noise_robustness.csv`): 100 trials for each sigma in `{0, 0.5, 1, 2, 3, 5}` px and each of three regimes. At 5 px, well-conditioned `ER=1.831 deg` with 0% rejection; near-degenerate cases have `ER=7.635 deg` and 39% rejection; the infinite-VP/prior regime has `ER=2.846 deg` and 0% rejection. This meets the checklist's synthetic noise experiment; it does not show real-scene accuracy.
+- **E1, synthetic only:** Eight scenes. Manual/oracle lines succeeded in 8/8, with mean focal error `1.56e-11%`, principal-point error `2.37e-10 px`, rotation error `2.13e-7 deg`, and runtime `0.83 ms`. Automatic LSD/RANSAC succeeded in 5/8 (37.5% failure); among successes mean focal error was `37.13%`, principal-point error `538.32 px`, and rotation error `10.82 deg`. The oracle is an upper bound, not a deployable method. York Urban and NYU-VP were not available.
+- **E2, synthetic noise sweep:** 100 trials for each noise level and regime. At `5 px`, well-conditioned rotation error was `1.831 deg` with 0% rejection; near-degenerate rotation error was `7.635 deg` with 39% rejection; the infinite-VP-prior regime had `2.846 deg` error with 0% rejection. This does not establish real-scene accuracy.
 
 ### E3-E5 and E7 depth/reference pilots
 
-The source is `e3_e4_e5_summary_synthetic_rendered.csv`, the trial-level table, and `e7_oracle_synthetic_rendered.csv`. These are 12 rendered Manhattan rooms with real DA-V2 Small inference, 20 trials per budget/scene, and held-out rendered pixels.
+The current evaluation uses 12 rendered Manhattan rooms, real Depth Anything V2 Small inference, and 20 trials per reference budget and scene. Held-out rendered pixels are not NYU/KITTI test pixels.
 
-- **E3 at 8 references:** scale-only RMSE `4.153 m` (AbsRel `0.571`, delta1 `0.167`); affine `1.710 m` (`0.195`, `0.742`); inverse-depth `0.787 m` (`0.096`, `0.914`, SILog `11.99`). Not NYU/KITTI performance.
-- **E4 reference sweep, inverse-depth RMSE:** `n=2: 2.608 m`, `4: 1.153 m`, `8: 0.787 m`, `16: 0.665 m`, `32: 0.637 m`. At `n=1`, the inverse-depth fit is unidentifiable. Although the requested budgets and repeated trials ran, `n*` and `S_ref` are recorded as `NA`; this is incomplete even as an E4 report.
-- **E5 geometry comparison:** at `n=1`, inverse-depth is unidentifiable while known-plane geometry succeeds in 238/240 trials with RMSE `1.408 m`. At `n=2`, geometry changes RMSE `2.608 -> 1.094 m`, `G_ref=+58.05%`, paired Wilcoxon `p=0.00488` across 12 scenes. At `n=4`, `1.153 -> 1.019 m` (`+11.61%`, `p=0.850`). At `n=8`, geometry is worse (`0.787 -> 0.911 m`, `G_ref=-15.84%`, `p=0.110`); at 16 and 32 references `G_ref=-13.24%` and `-8.12%`. This is a domain-limited synthetic result and includes the downside.
-- **E7 dense oracle RMSE:** median-scaling proxy `11.488 m`; dense scale `3.050 m`; dense affine `0.997 m`; dense inverse-depth `0.582 m`. This is an oracle upper bound using test-mask information, not an available inference-time method.
-- **Missing:** NYU Depth V2, KITTI, and the E6 model comparisons.
+- **E3 at 8 references:** scale-only RMSE `4.642 m`; affine RMSE `2.311 m` (AbsRel `0.276`); inverse-depth RMSE `1.765 m` (AbsRel `0.192`). Synthetic only.
+- **E4 inverse-depth RMSE sweep:** `n=2: 4.090 m`, `4: 2.588 m`, `8: 1.765 m`, `16: 1.457 m`, `32: 1.400 m`. A one-reference inverse-depth model is unidentifiable. The required `n*` at the `0.5 m` threshold and `S_ref` are `NA`; the efficiency task is not complete.
+- **E5 ground-plane comparison:** at `n=2`, RMSE changed `4.090 -> 1.656 m` (`G_ref=+59.53%`, paired Wilcoxon `p=0.00098` across 12 scenes); at `n=4`, `2.588 -> 1.599 m` (`+38.23%`, `p=0.0210`); at `n=8`, `1.765 -> 1.504 m` (`+14.77%`, `p=0.0122`); at `n=16`, `1.457 -> 1.452 m` (`+0.38%`); at `n=32`, geometry was worse (`1.400 -> 1.463 m`, `-4.47%`). No paired significance value is reported for `n=16` or `n=32`. This is a controlled synthetic finding, not evidence for a real deployment; adaptive constraint weighting still needs a separate validation protocol.
+- **E7 dense oracle mean RMSE:** median-scaling proxy `11.828 m`, dense scale `3.482 m`, dense affine `1.495 m`, dense inverse-depth `1.323 m`. These are oracle bounds that use dense held-out information, not inference-time performance.
+- **Unavailable:** NYU Depth V2, KITTI, and real external-model comparisons.
+
+### E6 ZoeDepth/model comparison
+
+ZoeDepth support was added to the worker/evaluation workflow, and the installed Transformers package exposes the model class. No ZoeDepth checkpoint was downloaded or evaluated; no common real-data run exists. Therefore, E6 has no comparative result. The Colab notebook and dataset runbook are execution aids, not experimental evidence.
 
 ### E8-E10 physical validation and runtime
 
-- **E8:** no measurement table exists. `e8_real_measurements.json` reports `Blocked` because `research/data/webcam/e8_measurements.csv` is absent. No physical-scene performance number is available.
-- **E9 CPU only** (`e9_latency_summary.csv`): DA-V2 Small, inference size 224, four CPU threads, 3 warm-ups and 12 runs. Mean inference `321.85 +/- 1.57 ms`, p95 `324.35 ms`, `3.11` FPS, RSS `552.8 MB` at 320x240; `333.27 +/- 10.93 ms`, p95 `355.71 ms`, `3.00` FPS, `556.8 MB` at 640x480; `467.14 +/- 17.32 ms`, p95 `497.99 ms`, `2.14` FPS, `605.4 MB` at 1280x720. These are host-specific inference-only results, not full capture/depth/render throughput. GPU is unavailable.
-- **E10 replay pilot** (`e10_temporal_stability_pilot.csv`): 25 unique static-image replay inferences. Mean `E_t` is `0.03984 AU` legacy, `0.03123 AU` fixed-reference, and `0.00925 AU` smoothed; static-center `sigma_c`/CV are zero by construction. The old CSV audit estimates 68.28% duplicate rows (11,869 total, 3,765 unique). Neither fact substitutes for the requested 1-2 minute live static-camera capture.
+- **E8:** No physical measurement results. The capture/annotation utility and collection protocol exist, but no measured scenes were collected.
+- **E9 CPU only:** Mean inference latency was `174.13 ms` at 320x240 (`5.74` unique FPS, peak RSS `565.4 MB`), `175.20 ms` at 640x480 (`5.71` FPS, `569.4 MB`), and `267.69 ms` at 1280x720 (`3.74` FPS, `619.2 MB`). These are host-specific CPU inference/replay measurements, not live capture-to-render latency. CUDA was unavailable; the manifest does not supply enough named-hardware detail for a general performance claim.
+- **E10 replay pilot:** 25 unique static-image replay inferences. Mean `E_t` was `0.03984 AU` for legacy-percentile, `0.01396` raw units for raw mode, `0.03123 AU` fixed-reference, and `0.00925 AU` smoothed. Center sigma/CV were zero by construction. The old CSV forensic estimate of duplicated rows was 68.28%; it is not a physical recording. The required 1-2 minute webcam sequence remains uncollected.
 
 ### A1-A8 and R1/R2/R4/R5
 
-- **A1-A3**, 12 synthetic renders: A1 default K `CD^2=161.19`, `F@0.25=0.178`; A2 independently set true K and A3 VP K each `CD^2=158.78`, `F@0.25=0.194`. These are scale-invariant/oracle point-cloud metrics; their RMSE/AbsRel have `n=0` in the summary, so do not claim those metrics.
-- **A4-A8**, synthetic renders: A4 one-reference scale RMSE `7.915 m`; A5 four-reference inverse-depth `1.212 m`; A6 ground plane `1.287 m`; A7 semantic regularization `1.286 m`; A8 uncertainty configuration `1.287 m`. No real RGB-D validation exists. A5's recorded configuration is inverse-depth, not an affine model.
-- **R1**, synthetic point cloud: `CD^2=2.567`, `F@0.25=0.321` (12 scenes). No NYU/ScanNet/physical RGB-D.
-- **R2**, synthetic focal perturbation: at `-30%`, horizontal-span error `41.79%` and wall-floor angle error `2.04 deg`; at `+30%`, `22.31%` and `0.84 deg`. CSV and vector figure exist.
-- **R4**, three recorded failure cases: low-texture uniform sky (insufficient LSD segments), 38-degree tilted horizon with plane-prior RMSE `4.742 m`, and sky/raw-depth clipping on `texture/input.jpg` at about 32.9%. No glass or reflective-surface case is recorded.
-- **R5**, synthetic uncertainty (12 scenes): NLL `18.97`, empirical `C95=23.85%`, coverage error `0.711`. This is a negative result showing severe under-coverage, not a calibrated 95% confidence claim.
+- **A1-A3, 12 synthetic scenes:** A1 default intrinsics `CD^2=160.745`, `F@0.25=0.171`; A2 independently set intrinsics and A3 VP-derived intrinsics each `CD^2=158.252`, `F@0.25=0.189`. RMSE and AbsRel are unavailable (`n=0`); these point-cloud metrics do not establish metric accuracy.
+- **A4-A8, synthetic:** A4 one-reference scale RMSE `8.358 m` (AbsRel `0.841`); A5 four-reference inverse-depth RMSE `1.684 m` (AbsRel `0.200`, 11/12 valid); A6 ground-plane RMSE `1.687 m`; A7 semantic regularization RMSE `1.685 m`; A8 uncertainty configuration RMSE `1.687 m`. A5 remains inverse-depth, not the originally requested affine configuration. All require real RGB-D validation.
+- **R1, synthetic point cloud:** `CD^2=2.496` (95% CI `1.482-3.547`) and `F@0.25=0.218` (95% CI `0.155-0.290`) over 12 scenes. No real RGB-D point cloud was evaluated.
+- **R2, synthetic focal perturbation:** At `-30%` focal length, horizontal-span error was `41.79%` and wall-floor angle error `2.04 deg`; at `+30%`, `22.31%` and `0.84 deg`.
+- **R4 failure cases:** Low-texture sky produced insufficient LSD segments; a 38-degree tilted horizon produced ground-plane-constrained RMSE `1.467 m`; an outdoor image had a zero-disparity fraction of `32.92%`. Glass/reflective cases were not measured.
+- **R5, synthetic uncertainty:** NLL `48.451`, empirical 95% coverage `C95=19.56%`, coverage error `E_coverage=0.754` (75.44 percentage points from nominal 95%). This is a negative under-coverage result, not calibrated uncertainty.
 
-## Results usable in a Springer CCIS manuscript
+## Publication use
 
-**Potentially usable only when explicitly labeled and the stale provenance is corrected by rerun:**
+Only the following may be considered for a manuscript after clear synthetic/host-specific labels and protocol disclosure:
 
-1. E2 synthetic robustness curves and rejection results.
-2. E1 synthetic oracle-versus-automatic failure analysis, clearly labeled as synthetic and with the oracle baseline not presented as a deployable method.
-3. E3-E5/E7 synthetic rendered pilots, with scene/trial protocol, split, and limitation stated; E5's negative crossover should be retained.
-4. A1-A8/R1/R2/R5 as synthetic analyses only; disclose A1-A3 RMSE/AbsRel missing, A5's actual model is inverse-depth, and R5 is under-calibrated.
-5. E9 local CPU inference figures only with exact hardware, package/model revisions, and inference-only definition restored from a current manifest.
-6. Raw polarity/clipping statistics on `texture/input.jpg` as an example, never as ground-truth depth validation.
+1. E2 synthetic robustness and rejection curves.
+2. E1 synthetic oracle-versus-automatic failure analysis, with the oracle explicitly labeled as an upper bound.
+3. E3-E5/E7 rendered-scene results, including the E5 gain diminishing and reversing at high reference count and the E4 `n*`/`S_ref` gaps.
+4. A1-A8/R1/R2/R5 synthetic analyses, disclosing A1-A3 missing RMSE/AbsRel, A5's inverse-depth configuration, and R5 under-coverage.
+5. E9 local CPU inference figures only if named hardware and software protocol are added; no live end-to-end rate is measured.
+6. Raw polarity/clipping statistics as an example, never as depth-ground-truth validation.
 
-**Not supported for paper claims:** superiority to NYU/KITTI or metric baselines; York/NYU-VP accuracy; real physical distance errors; live temporal stability; GPU throughput; statistical superiority beyond tested synthetic cases; remote-sensing generalization; or calibrated uncertainty.
-
-The prior draft report's confident numerical paragraphs should not be copied without the scope/qualification above. Some numbers in `eval_summary_ablation.json` contain NaN fields (`n=0`); keep them as unavailable rather than replacing them with zero.
+These results do **not** support claims of superiority on NYU/KITTI, York/NYU-VP calibration accuracy, physical distance accuracy, live temporal stability, GPU throughput, remote-sensing generalization, or calibrated uncertainty. The original paper and Antigravity master prompt were unavailable, so no manuscript claim or equation has been validated against them.

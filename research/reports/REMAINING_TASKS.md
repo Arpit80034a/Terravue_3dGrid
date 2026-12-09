@@ -1,51 +1,47 @@
 # TerraVue Remaining Work
 
-Priority order below is based on dependency and the attached checklist. The complete 41-row evidence table is [checklist_status.csv](../checklist_status.csv). No new implementation should begin by duplicating the existing calibration and metric-depth helpers.
+The current implementation is integrated and its available unit/integration suites pass. Remaining work is primarily physical/live verification and real-data research; do not duplicate the implemented calibration and export modules. The 41-row evidence table is [`checklist_status.csv`](../checklist_status.csv).
 
-## P0 - Finish the four method fixes in the application
+## P0 - Verify M1-M4 on a real camera and physical references
 
-1. **M1:** Wire raw TVF2 float predictions and the inverse-depth calibration result into the live cloud/HUD/export path. Do not silently fall back to `LegacyAU` for a metric claim. Validate zeros/non-finite pixels with an explicit mask and depth guard.
-2. **M2:** Make VP-derived calibration available for the same live camera identity and resolution used by reconstruction. Test the actual K consumed by the point-cloud path. The current photo calibration compatibility guard prevents the common photo-to-webcam transfer.
-3. **M3:** Change or justify the worker's `legacy_percentile` default; ensure UI depth and geometry do not silently consume per-frame-normalized proximity when metric/raw depth is expected. Verify TVF2 display mode and unique-inference handling end to end.
-4. **M4:** Add a reachable calibration path for physical references or camera-height/ground-plane constraints, fit `liveDepthFit`, and feed that fit to reconstruction. The current `--camera-height` flag sets an unused field.
-5. Add application-level tests that cover configuration, calibration selection, actual reconstruction input and expected metric units; helper-only tests are insufficient.
+1. Exercise the live capture/VP workflow, verify camera identity and resolution, and compare default, independently measured, and VP-derived intrinsics on the same live image. The code path and exact-K integration test exist; no physical webcam session has been recorded.
+2. Select metric mode and use physical references to fit each supported model. Verify reported validity, reference count, residuals, units, invalid-prediction rejection, metric CSV, and PLY coordinates against tape/laser measurements.
+3. Use camera height and ground pixels on a measured scene; verify the fitted plane and output independently. The current synthetic result is not physical validation.
+4. Record a 1-2 minute static-camera sequence. Compare raw, fixed-reference, legacy-percentile, and smoothed modes while checking unique inference IDs/timestamps through worker, receiver, renderer, and CSV.
 
-## P1 - Establish reproducible, real-data core evidence
+## P1 - Complete core real-data experiments
 
-6. Regenerate every manifest and result used in a paper at the current clean commit. Current manifests cite parent `bae99a6` and are not bound to the committed implementation.
-7. Stage licensed York Urban/NYU-VP and NYU Depth V2/KITTI datasets; document exact splits, masks, preprocessing and comparators.
-8. Complete **E1** with York/NYU-VP and classical plus learned baselines; keep the synthetic oracle and LSD result clearly separated.
-9. Complete **E3-E5/E7** on NYU/KITTI. E4 must compute `n*`, `G_ref`, and `S_ref` (currently `n*`/`S_ref` are NA), uncertainty intervals, and all required metrics on held-out data.
-10. Run **E6** metric models with compatible model/data protocols; record exact model versions and licenses. No external model values may be substituted for measured runs.
-11. Collect **E8**: at least 30 real webcam scenes with laser/tape truth (0.5-5 m), checkerboard calibration, measurement metadata and an auditable split.
-12. Finish **E9** with GPU and end-to-end capture/depth/render latency on named hardware. Finish **E10** with the required 1-2 minute live static-camera recording and repeated-prediction exclusion.
-13. Execute **A1-A8** and **R1** on at least one real RGB-D set as well as the existing synthetic set. Explicitly label the A5 inverse-depth configuration and investigate missing A1-A3 RMSE/AbsRel entries.
+5. Acquire and stage the documented NYU Depth V2, KITTI Depth, York Urban, and NYU-VP datasets under the runbook's expected paths. Confirm licenses and exact official splits/masks before running.
+6. Run E1 on York Urban and NYU-VP, compare automatic VP calibration against baselines, and address the current synthetic 37.5% estimator failure rate and large focal error. Evaluate line filtering, robust clustering, orthogonality, degeneracy detection, confidence/rejection, and manual correction without tuning on held-out data.
+7. Run E3-E5/E7 on NYU/KITTI with held-out references and pixels. E4 must define and compute `n*`, `G_ref`, and `S_ref` at the declared 0.5 m threshold. For E5, compare fixed and adaptive geometry weights using a separate validation protocol; do not tune on test data.
+8. Run E6 model comparisons on the same data/splits and report pinned model revisions. ZoeDepth integration exists, but weights were not downloaded or evaluated; the Colab notebook is only a run path.
+9. Run A1-A8 and R1 on at least one real RGB-D dataset. Execute the requested affine configuration for A5 separately from inverse-depth and keep all eight ablations in progress until this evidence exists.
 
-## P2 - Complete additional validation and minimum set
+## P2 - Physical, performance, and statistical evidence
 
-14. **R2** is complete for synthetic focal perturbations; identify it as such.
-15. **R3**: stage at least one of DIODE/ETH3D/iBims-1 and outdoor non-Manhattan examples.
-16. **R4**: add glass and reflective failure cases; retain sky, low texture and tilted horizon, with quantified failure modes.
-17. **R5** is evaluated on synthetic scenes but shows only 23.85% empirical coverage for nominal 95%; either calibrate uncertainty against real residuals or move the uncertainty claim to future work.
-18. **R6**: apply fixed seeds, repeat counts, mean/std or CIs, and paired significance tests wherever improvement is claimed; rerun all evidence against the current commit.
-19. **R7** requires 5-10 participants, approved consent/ethics process, a completed protocol and anonymized results.
-20. Workshop minimum: E1, E3, E4, E8, E9 and A1-A3 currently have **0/8 Done**. Do not represent the current workspace as workshop-ready.
+10. Collect at least 30 measured webcam scenes for E8; add checkerboard intrinsics, camera-height measurements, physical references, and a held-out split. The capture utility, CSV template, and instructions exist, but no physical data may be fabricated.
+11. Finish E9 with GPU and capture/depth/render latency on named hardware. Current E9 numbers are CPU inference/replay only.
+12. Finish E10 with the live static-camera recording rather than replay. Confirm IDs/timestamps and compute temporal metrics over unique inferences only.
+13. R3 needs a real generalization set (e.g. DIODE, ETH3D, or iBims-1) and outdoor non-Manhattan examples.
+14. R4 needs quantified glass and reflective cases in addition to the three recorded failure examples.
+15. R5 is a negative synthetic result (`C95=19.56%` for a nominal 95% interval). Calibrate uncertainty against independent real residuals or move the uncertainty claim to future work.
+16. R6 needs comparison-wise statistical tests and uncertainty intervals for claims on real data; the current rerun provides paired E5 tests only for n=2,4,8.
+17. R7 requires 5-10 participants, ethics/consent approval, an executed protocol, and anonymized results.
 
-## P3 - Paper preparation (requires source paper)
+## Workshop minimum
 
-21. Provide/recover the original TerraVue manuscript and Antigravity master prompt; neither was available in this audit workspace.
-22. Verify W1 related-work citations, W2 contribution hypothesis, and W3 bibliography corrections against the real manuscript and bibliography.
-23. Replace W4 setup details with current commit-bound manifests, hardware, splits, versions and preprocessing.
-24. Perform W5 consolidation on the actual source document; measure the final Springer CCIS page count.
-25. Verify and apply each W6 table/figure/reference/drafting correction against the manuscript; existing notes alone do not prove corrections were made.
-26. Incorporate only supported results and W7 negative findings; exclude unsupported claims listed in [PAPER_RESULTS.md](PAPER_RESULTS.md).
+The eight flagged minimum items are E1, E3, E4, E8, E9, and A1-A3. **0/8 are Done.** E1/E3/E4/E9 and A1-A3 are In progress; E8 is Blocked pending physical measurements. Do not describe the current workspace as workshop-ready.
 
-## P4 - Optional remote-sensing extension
+## Paper and remote-sensing scope
 
-27. RS1-RS5 are Not started: scope GAMUS and baseline licensing; implement DEM GeoTIFF CRS/vertical-datum handling; implement relief-displacement height; run RGB vs RGB+height fusion; then test terrestrial-to-aerial generalization. Consider a separate paper rather than blocking a terrestrial submission.
+18. Recover the original TerraVue manuscript and Antigravity master prompt. They were unavailable in this workspace, so W1-W7 are not verified edits to the actual paper.
+19. Use only scoped, provenance-bound results from [`PAPER_RESULTS.md`](PAPER_RESULTS.md); explicitly label synthetic and host-specific evidence and preserve negative results.
+20. W4 now has a manifest bound to implementation commit `506962448374979ca21f0825867b25fc721e67a7`; add real split/preprocessing details when datasets are available.
+21. RS1-RS5 remain Not started. Do not prioritize them before the terrestrial pipeline and real-data experiments are validated.
 
-## Release hygiene
+## Collection and reproducibility resources already present
 
-- Keep ignored virtual environments and local cached arrays/checkpoints out of commits.
-- The previous implementation commit includes generated build test logs and a tracked Python bytecode file; remove such generated artifacts in a dedicated cleanup change if they are not intentionally needed. Do not include them in an audit/report commit.
-- Preserve the source measurement CSV only if it is an intentional research artifact with documented provenance and consent; otherwise move raw capture data out of source control.
+- [`DATASET_RUNBOOK.md`](../DATASET_RUNBOOK.md): dataset staging expectations, normalized inputs, execution guidance, live calibration, and E8/E10 collection.
+- [`E8_COLLECTION_PROTOCOL.md`](E8_COLLECTION_PROTOCOL.md): physical collection protocol and measurement guidance.
+- [`colab_model_eval.ipynb`](../notebooks/colab_model_eval.ipynb) and [`eval_model_manifest.py`](../scripts/eval_model_manifest.py): comparative-model execution support, not model results.
+- [`manifest_all.json`](../manifests/manifest_all.json): current suite command, implementation commit, environment, seed, model revisions, and summary output.
