@@ -19,6 +19,7 @@ add_executable(GRID_GL
     # Geometry
     src/geometry/grid.cpp
     src/geometry/depth.cpp
+    src/geometry/reference_io.cpp
 
     # Live camera/depth stream
     src/utils/live_feed.cpp
@@ -68,6 +69,7 @@ if(BUILD_TESTING)
         src/calibration/perspective.cpp
         src/geometry/grid.cpp
         src/geometry/depth.cpp
+        src/geometry/reference_io.cpp
     )
     target_include_directories(terravue_geometry_tests PRIVATE
         "${DEPS_DIR}/include"
@@ -79,6 +81,7 @@ if(BUILD_TESTING)
         tests/live_feed_integration_tests.cpp
         src/calibration/perspective.cpp
         src/geometry/depth.cpp
+        src/geometry/reference_io.cpp
         src/utils/live_feed.cpp
     )
     target_include_directories(terravue_live_feed_tests PRIVATE

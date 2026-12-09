@@ -28,6 +28,9 @@ struct Renderer
     int gridVertexCount = 0;
     int pointVertexCount = 0;
     int liveWidth = 0, liveHeight = 0;
+    std::uint64_t liveInferenceId = 0;
+    double liveCaptureTimestampMs = 0.0;
+    double liveInferenceTimestampMs = 0.0;
     float fontHeight = 20.0f;
     std::array<FontGlyph, 95> fontGlyphs{};
     std::vector<float> uiVertices;
@@ -41,7 +44,9 @@ struct Renderer
     void image(unsigned texture, float opacity = 1.0f,
                bool depthPalette = false, bool invertDepth = false);
     void updateLiveFrame(int width, int height,
-                         const std::uint8_t* bgr, const std::uint8_t* proximity);
+                         const std::uint8_t* bgr, const std::uint8_t* proximity,
+                         std::uint64_t inferenceId, double captureTimestampMs,
+                         double inferenceTimestampMs);
     void setPointCloud(const std::vector<float>& vertices);
     void points(const glm::mat4& matrix);
     void hud(const std::vector<std::string>& lines, int width, int height);

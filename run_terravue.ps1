@@ -1,6 +1,15 @@
 param(
     [int]$Camera = 0,
-    [switch]$InvertDepth
+    [switch]$InvertDepth,
+    [ValidateSet("depth_anything", "zoedepth")]
+    [string]$ModelBackend = "depth_anything",
+    [ValidateSet("auto", "cpu", "cuda")]
+    [string]$Device = "auto",
+    [string]$ModelId = "",
+    [switch]$DownloadModel,
+    [string]$MetricModel = "",
+    [string]$References = "",
+    [float]$CameraHeight = 0
 )
 
 $ErrorActionPreference = "Stop"
@@ -27,7 +36,18 @@ if (!(Test-Path -LiteralPath $exe)) {
     throw "GRID_GL.exe is missing. Build it first with cmake --build build-mingw."
 }
 
-$workerArguments = @($worker, "--camera", "$Camera")
+$workerArguments = @(
+    $worker, "--camera", "$Camera",
+    "--model-backend", $ModelBackend,
+    "--device", $Device,
+    "--norm-mode", "fixed_reference"
+)
+if ($ModelId) {
+    $workerArguments += @("--model-id", $ModelId)
+}
+if ($DownloadModel) {
+    $workerArguments += "--download-model"
+}
 if ($InvertDepth) {
     $workerArguments += "--invert-depth"
 }
@@ -44,7 +64,17 @@ if ($depthWorker.HasExited) {
 }
 
 try {
-    $application = Start-Process -FilePath $exe -ArgumentList "--live" `
+    $applicationArguments = @("--live", "--camera-id", "webcam:$Camera")
+    if ($MetricModel) {
+        $applicationArguments += @("--metric-model", $MetricModel)
+    }
+    if ($References) {
+        $applicationArguments += @("--references", "`"$References`"")
+    }
+    if ($CameraHeight -gt 0) {
+        $applicationArguments += @("--camera-height", "$CameraHeight")
+    }
+    $application = Start-Process -FilePath $exe -ArgumentList $applicationArguments `
         -WorkingDirectory $root -PassThru -Wait
     exit $application.ExitCode
 }

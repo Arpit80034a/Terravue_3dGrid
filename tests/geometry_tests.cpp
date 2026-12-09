@@ -1,11 +1,15 @@
 #include "calibration/perspective.h"
 #include "geometry/depth.h"
 #include "geometry/grid.h"
+#include "geometry/reference_io.h"
 
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <fstream>
+#include <cstdio>
 #include <vector>
 
 namespace
@@ -149,6 +153,38 @@ void estimatesFiniteAndInfiniteVanishingPoints()
     check(std::abs(infiniteVp.z) < 1e-6f &&
           std::abs(std::abs(infiniteVp.x) - 1.0f) < 1e-4f,
           "parallel segments preserve a VP at infinity");
+}
+
+void loadsMetricReferencesFromCsvAndJson()
+{
+    const char* tempDirectory = std::getenv("TEMP");
+    const std::string directory =
+        tempDirectory && *tempDirectory ? tempDirectory : ".";
+    const std::string csvPath = directory + "\\terravue_metric_refs_test.csv";
+    const std::string jsonPath = directory + "\\terravue_metric_refs_test.json";
+    {
+        std::ofstream csv(csvPath);
+        csv << "u,v,measurement_m,weight,is_ground,role\n"
+            << "12,34,2.5,1,false,fit\n"
+            << "20,40,0,0.5,true,fit\n"
+            << "30,40,1.5,1,false,test\n";
+    }
+    {
+        std::ofstream json(jsonPath);
+        json << R"([{"x":5,"y":9,"depth_meters":3.25},{"u":10,"v":15,"depth_m":0,"is_ground":true},{"u":20,"v":21,"measurement_m":2.0,"role":"test"}])";
+    }
+    const auto csvRefs = loadMetricReferences(csvPath);
+    const auto jsonRefs = loadMetricReferences(jsonPath);
+    check(csvRefs.size() == 2 && csvRefs[0].u == 12 &&
+              std::abs(csvRefs[0].depthMeters - 2.5f) < 1e-6f &&
+              csvRefs[1].isGround,
+          "CSV physical and ground references load with their labels");
+    check(jsonRefs.size() == 2 && jsonRefs[0].u == 5 &&
+              std::abs(jsonRefs[0].depthMeters - 3.25f) < 1e-6f &&
+              jsonRefs[1].isGround,
+          "JSON physical and ground references load with their labels");
+    std::remove(csvPath.c_str());
+    std::remove(jsonPath.c_str());
 }
 
 void gridIsVolumetricAndBounded()
@@ -373,6 +409,7 @@ int main()
     handlesNearZenithView();
     rejectsDegenerateAndUnderconstrainedInputs();
     estimatesFiniteAndInfiniteVanishingPoints();
+    loadsMetricReferencesFromCsvAndJson();
     gridIsVolumetricAndBounded();
     backProjectsRelativeDepthIntoScaled3dPoints();
     verifiesM1CalibrationModelsAndEdgeCases();

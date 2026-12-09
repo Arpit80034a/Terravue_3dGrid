@@ -270,10 +270,16 @@ void Renderer::image(unsigned texture, float opacity, bool depthPalette,
 
 void Renderer::updateLiveFrame(int width, int height,
                                const std::uint8_t* bgr,
-                               const std::uint8_t* proximity)
+                               const std::uint8_t* proximity,
+                               std::uint64_t inferenceId,
+                               double captureTimestampMs,
+                               double inferenceTimestampMs)
 {
     if (width <= 0 || height <= 0 || !bgr || !proximity)
         return;
+    liveInferenceId = inferenceId;
+    liveCaptureTimestampMs = captureTimestampMs;
+    liveInferenceTimestampMs = inferenceTimestampMs;
     glBindTexture(GL_TEXTURE_2D, liveRgbTexture);
     if (width != liveWidth || height != liveHeight)
     {

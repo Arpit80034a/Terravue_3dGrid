@@ -30,6 +30,7 @@ from realtime.metric_calibration import (  # noqa: E402
     rescale_calibration,
     semantic_regularize_depth,
 )
+from realtime.depth_worker import resolve_device, resolve_model_config  # noqa: E402
 
 
 def _find_free_port() -> int:
@@ -39,6 +40,19 @@ def _find_free_port() -> int:
 
 
 class M1ToM4Tests(unittest.TestCase):
+    def test_zoedepth_is_explicitly_tagged_as_metric(self):
+        model_id, is_metric = resolve_model_config("zoedepth")
+        self.assertEqual(model_id, "Intel/zoedepth-nyu-kitti")
+        self.assertTrue(is_metric)
+        relative_id, is_metric = resolve_model_config("depth_anything")
+        self.assertEqual(relative_id, "depth-anything/Depth-Anything-V2-Small-hf")
+        self.assertFalse(is_metric)
+        with self.assertRaises(ValueError):
+            resolve_model_config("unknown")
+        self.assertEqual(str(resolve_device("cpu")), "cpu")
+        with self.assertRaises(ValueError):
+            resolve_device("other")
+
     def test_m1_fits_and_failure_modes(self):
         z = np.array([1.5, 2.5, 4.0, 8.0], dtype=np.float64)
         a_true, b_true = 0.25, 0.04
@@ -236,12 +250,15 @@ class M1ToM4Tests(unittest.TestCase):
                         if len(buf) < total:
                             break
                         raw = np.frombuffer(buf, dtype=np.float32, count=npx, offset=header_fmt.size + npx * 4)
-                        packets.append((inf_id, cap_ts, inf_ts, raw.copy()))
+                        packets.append((inf_id, cap_ts, inf_ts, raw.copy(), nmode))
                         buf = buf[total:]
             self.assertGreaterEqual(len(packets), 2)
             self.assertGreaterEqual(packets[-1][0], 1)
             self.assertGreater(float(np.max(packets[-1][3])), 0.0)
             self.assertTrue(np.all(np.isfinite(packets[-1][3])))
+            self.assertEqual(packets[-1][4] & 0x7FFFFFFF, 2)
+            self.assertEqual(packets[-1][4] & 0x80000000, 0)
+            self.assertLessEqual(packets[-1][1], packets[-1][2])
         finally:
             if proc.poll() is None:
                 proc.terminate()

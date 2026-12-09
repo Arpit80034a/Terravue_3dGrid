@@ -1,7 +1,7 @@
 # E8 Real Physical Measurement Data-Collection Protocol
 
 **Status:** Blocked pending user physical data collection (30+ scenes, 0.5–5 m).
-**Tooling:** [capture_annotate.py](file:///e:/GRID_GL/research/scripts/capture_annotate.py)
+**Tooling:** [capture_annotate.py](../scripts/capture_annotate.py)
 
 ## 1. Independent Checkerboard Calibration
 1. Print a standard 9×6 inner-corner checkerboard and measure the exact square size (e.g., `0.025 m`).
@@ -37,3 +37,14 @@ Once populated, evaluate with:
   --csv research\data\webcam\e8_measurements.csv `
   --out-json research\results\e8_real_measurements.json
 ```
+
+The live app also supports captured-frame annotations for a stationary webcam:
+press `C` in Live view, then use `P` and click a calibration-image pixel to
+enter its measured optical-axis depth in metres. With `--camera-height <m>`,
+`H` arms ground-pixel annotation. These references are resampled from each
+unique TVF2 inference; keep the camera/scene fixed and do not enter held-out
+test measurements as fit references. Press `M` to request metric mode; invalid
+fits withhold metric reconstruction and export rather than reverting to AU.
+
+No physical measurement has been collected in this workspace. The protocol is
+for data collection only; it is not E8 experimental evidence.

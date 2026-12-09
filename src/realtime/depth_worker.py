@@ -19,6 +19,8 @@ except ImportError:  # When invoked directly from src/realtime
 
 
 MODEL_ID = "depth-anything/Depth-Anything-V2-Small-hf"
+ZOEDEPTH_MODEL_ID = "Intel/zoedepth-nyu-kitti"
+METRIC_DEPTH_FLAG = 0x80000000
 PACKET_HEADER_V1 = struct.Struct("<4sIIff")
 PACKET_HEADER_V2 = struct.Struct("<4sIIQddffffI")
 NORM_MODE_CODES = {
@@ -46,6 +48,50 @@ def depth_to_proximity(depth, invert=False):
 
 def exact_send(connection, payload):
     connection.sendall(payload)
+
+
+def resolve_model_config(backend, model_id=""):
+    if backend == "zoedepth":
+        return model_id or ZOEDEPTH_MODEL_ID, True
+    if backend == "depth_anything":
+        return model_id or MODEL_ID, False
+    raise ValueError(f"Unknown depth model backend: {backend}")
+
+
+def resolve_device(device):
+    if device == "cpu":
+        return torch.device("cpu")
+    if device == "cuda":
+        if not torch.cuda.is_available():
+            raise RuntimeError("CUDA was requested but is not available.")
+        return torch.device("cuda")
+    if device == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    raise ValueError(f"Unknown inference device: {device}")
+
+
+def load_depth_model(args):
+    model_id, metric_depth = resolve_model_config(
+        args.model_backend, args.model_id
+    )
+    local_files_only = not args.download_model
+    processor = AutoImageProcessor.from_pretrained(
+        model_id, local_files_only=local_files_only
+    )
+    processor.size = {"height": args.inference_size, "width": args.inference_size}
+    if args.model_backend == "zoedepth":
+        from transformers import ZoeDepthForDepthEstimation
+
+        model = ZoeDepthForDepthEstimation.from_pretrained(
+            model_id, local_files_only=local_files_only
+        ).eval()
+    else:
+        model = DepthAnythingForDepthEstimation.from_pretrained(
+            model_id, local_files_only=local_files_only
+        ).eval()
+    device = resolve_device(args.device)
+    model.to(device)
+    return model_id, processor, model, metric_depth, device
 
 
 def _open_frame_source(args):
@@ -102,15 +148,9 @@ def run_worker(args):
 
     torch.set_num_threads(max(1, min(args.threads, torch.get_num_threads())))
     torch.set_num_interop_threads(1)
-    processor = AutoImageProcessor.from_pretrained(
-        MODEL_ID, local_files_only=True
-    )
-    processor.size = {"height": args.inference_size, "width": args.inference_size}
-    model = DepthAnythingForDepthEstimation.from_pretrained(
-        MODEL_ID, local_files_only=True
-    ).eval()
+    model_id, processor, model, metric_depth, device = load_depth_model(args)
     print(
-        f"Loaded {MODEL_ID} on CPU at {args.inference_size}px input "
+        f"Loaded {model_id} on {device} at {args.inference_size}px input "
         f"(norm={args.norm_mode}, protocol={'TVF1' if args.legacy_protocol else 'TVF2'})",
         flush=True,
     )
@@ -127,6 +167,8 @@ def run_worker(args):
     state = {
         "frame": None,
         "capture_ts_ms": 0.0,
+        "inference_frame": None,
+        "inference_capture_ts_ms": 0.0,
         "sequence": 0,
         "inference_id": 0,
         "inference_ts_ms": 0.0,
@@ -165,6 +207,7 @@ def run_worker(args):
                 with state_lock:
                     frame = state["frame"]
                     sequence = state["sequence"]
+                    capture_ts_ms = state["capture_ts_ms"]
                     if frame is not None:
                         frame = frame.copy()
                 if frame is None or sequence == last_sequence:
@@ -174,7 +217,7 @@ def run_worker(args):
                 started = time.perf_counter()
                 height, width = frame.shape[:2]
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                inputs = processor(images=rgb, return_tensors="pt")
+                inputs = processor(images=rgb, return_tensors="pt").to(device)
                 with torch.inference_mode():
                     prediction = model(**inputs).predicted_depth
                     prediction = (
@@ -185,17 +228,22 @@ def run_worker(args):
                             align_corners=False,
                         )
                         .squeeze()
+                        .detach()
                         .cpu()
                         .numpy()
                         .astype(np.float32)
                     )
-                smoothed_raw = normalizer.smooth_raw(prediction)
-                proximity, _, _ = normalizer.to_uint8(
-                    smoothed_raw, invert=args.invert_depth
+                display_depth = (
+                    normalizer.smooth_raw(prediction)
+                    if args.norm_mode == "smoothed"
+                    else prediction
                 )
-                finite = np.isfinite(smoothed_raw)
-                raw_min = float(np.min(smoothed_raw[finite])) if finite.any() else 0.0
-                raw_max = float(np.max(smoothed_raw[finite])) if finite.any() else 0.0
+                proximity, _, _ = normalizer.to_uint8(
+                    display_depth, invert=args.invert_depth
+                )
+                finite = np.isfinite(prediction)
+                raw_min = float(np.min(prediction[finite])) if finite.any() else 0.0
+                raw_max = float(np.max(prediction[finite])) if finite.any() else 0.0
                 elapsed = max(time.perf_counter() - started, 1e-6)
                 inf_ts_ms = (time.perf_counter() - worker_t0) * 1000.0
                 inference_times.append(elapsed)
@@ -204,7 +252,9 @@ def run_worker(args):
                 with state_lock:
                     state["inference_id"] += 1
                     state["inference_ts_ms"] = inf_ts_ms
-                    state["raw_depth"] = np.ascontiguousarray(smoothed_raw, dtype=np.float32)
+                    state["inference_frame"] = frame
+                    state["inference_capture_ts_ms"] = capture_ts_ms
+                    state["raw_depth"] = np.ascontiguousarray(prediction, dtype=np.float32)
                     state["raw_min"] = raw_min
                     state["raw_max"] = raw_max
                     state["proximity"] = np.ascontiguousarray(proximity, dtype=np.uint8)
@@ -234,10 +284,14 @@ def run_worker(args):
                 break
             started = time.perf_counter()
             with state_lock:
-                frame = state["frame"]
-                capture_ts_ms = state["capture_ts_ms"]
                 inference_id = state["inference_id"]
                 inference_ts_ms = state["inference_ts_ms"]
+                inference_frame = state["inference_frame"]
+                inference_capture_ts_ms = state["inference_capture_ts_ms"]
+                frame = inference_frame if inference_id > 0 else state["frame"]
+                capture_ts_ms = (
+                    inference_capture_ts_ms if inference_id > 0 else state["capture_ts_ms"]
+                )
                 proximity = state["proximity"]
                 raw_depth = state["raw_depth"]
                 raw_min = state["raw_min"]
@@ -276,7 +330,7 @@ def run_worker(args):
                     fps,
                     raw_min,
                     raw_max,
-                    norm_code,
+                    norm_code | (METRIC_DEPTH_FLAG if metric_depth else 0),
                 )
                 exact_send(connection, header)
                 exact_send(connection, frame.tobytes(order="C"))
@@ -304,12 +358,26 @@ def main():
     parser.add_argument("--width", type=int, default=640)
     parser.add_argument("--height", type=int, default=480)
     parser.add_argument("--inference-size", type=int, default=224)
+    parser.add_argument(
+        "--model-backend",
+        choices=("depth_anything", "zoedepth"),
+        default="depth_anything",
+    )
+    parser.add_argument("--model-id", default="")
+    parser.add_argument(
+        "--download-model",
+        action="store_true",
+        help="Allow downloading model files not already present in the Hugging Face cache.",
+    )
     parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument(
+        "--device", choices=("auto", "cpu", "cuda"), default="auto"
+    )
     parser.add_argument("--stream-fps", type=float, default=12.0)
     parser.add_argument(
         "--norm-mode",
         choices=("legacy_percentile", "raw", "fixed_reference", "smoothed"),
-        default="legacy_percentile",
+        default="fixed_reference",
     )
     parser.add_argument("--fixed-low", type=float, default=0.0)
     parser.add_argument("--fixed-high", type=float, default=5.0)
@@ -324,6 +392,8 @@ def main():
         help="Invert relative proximity if the model polarity does not match the scene.",
     )
     args = parser.parse_args()
+    if args.legacy_protocol and args.model_backend == "zoedepth":
+        parser.error("ZoeDepth requires TVF2 to identify metric-depth predictions.")
     if args.port < 1 or args.port > 65535:
         parser.error("--port must be in [1, 65535]")
     if args.inference_size < 112 or args.inference_size > 518:

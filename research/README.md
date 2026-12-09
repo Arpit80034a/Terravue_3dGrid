@@ -1,13 +1,21 @@
 # TerraVue Research Validation (`research/`)
 
-## Scope & Branching Note
+## Current Phase II status
+
+The original Gate 0 audit below is a historical snapshot, not the current
+application state. Phase II adds live raw-depth metric fitting, live-frame VP
+capture, reference import/annotation, selectable intrinsics, and metric exports.
+Build and automated tests pass, but no real NYU/KITTI/York/NYU-VP or physical
+measurement experiment has been run. Read [DATASET_RUNBOOK.md](DATASET_RUNBOOK.md)
+for exact dataset staging, model-evaluation, ZoeDepth, and E8/E10 commands.
+The ZoeDepth backend is integrated but its weights were not present in the
+workspace, so it has not produced measured model results.
+
+## Historical baseline: Gate 0 audit
+
 - Target repository: `https://github.com/Arpit80034a/Terravue_3dGrid.git`
-- Baseline commit SHA: `bae99a65f0008f74e8cfaa7f5535a4294c3f7082` (`main`)
-- Note on branch creation: Inside the sandboxed workspace, `.git/refs/heads/` cannot be written (`fatal: cannot lock ref 'refs/heads/research/metric-validation'`). Create the branch externally via:
-  ```powershell
-  git checkout -b research/metric-validation
-  ```
-- Uncommitted baseline artifacts preserved untouched: `build-mingw/Testing/Temporary/*`, `terravue_scaled_depth.csv`.
+- The baseline was commit `bae99a65f0008f74e8cfaa7f5535a4294c3f7082`;
+  current provenance is recorded in `reports/GIT_UPDATE_REPORT.md`.
 
 ## Directory Mapping
 - `research/README.md`: Audit summary, reproducibility commands, and directory conventions.

@@ -33,7 +33,8 @@ void appendPod(std::vector<char>& buf, T val)
 
 std::vector<char> buildTvf2Packet(std::uint32_t w, std::uint32_t h,
                                   std::uint64_t inferenceId,
-                                  const float* rawDepth)
+                                  const float* rawDepth,
+                                  bool metricDepth = false)
 {
     std::vector<char> pkt;
     pkt.insert(pkt.end(), {'T', 'V', 'F', '2'});
@@ -46,7 +47,7 @@ std::vector<char> buildTvf2Packet(std::uint32_t w, std::uint32_t h,
     appendPod<float>(pkt, 5.0f);
     appendPod<float>(pkt, 0.2f);
     appendPod<float>(pkt, 2.0f);
-    appendU32(pkt, 0u);
+    appendU32(pkt, metricDepth ? LiveFeedMetricDepthFlag : 0u);
     const std::size_t n = static_cast<std::size_t>(w) * h;
     pkt.resize(pkt.size() + n * 3, 40);
     pkt.resize(pkt.size() + n, 128);
@@ -109,19 +110,19 @@ int main()
         }
         else if (sentPackets == 0)
         {
-            auto p1 = buildTvf2Packet(W, H, 1, raw1.data());
+            auto p1 = buildTvf2Packet(W, H, 1, raw1.data(), true);
             send(client, p1.data(), static_cast<int>(p1.size()), 0);
             ++sentPackets;
         }
         else if (sentPackets == 1 && receivedCount >= 1)
         {
-            auto p2 = buildTvf2Packet(W, H, 1, raw1.data()); // repeated inferenceId=1
+            auto p2 = buildTvf2Packet(W, H, 1, raw1.data(), true); // repeated inferenceId=1
             send(client, p2.data(), static_cast<int>(p2.size()), 0);
             ++sentPackets;
         }
         else if (sentPackets == 2 && receivedCount >= 2)
         {
-            auto p3 = buildTvf2Packet(W, H, 2, raw1.data()); // new inferenceId=2
+            auto p3 = buildTvf2Packet(W, H, 2, raw1.data(), true); // new inferenceId=2
             send(client, p3.data(), static_cast<int>(p3.size()), 0);
             ++sentPackets;
         }
@@ -154,9 +155,34 @@ int main()
         std::cerr << "TVF2 raw float32 depth payload mismatch\n";
         return 1;
     }
+    if (!last.rawIsMetricDepth || last.normMode != 0)
+    {
+        std::cerr << "TVF2 metric-depth metadata mismatch\n";
+        return 1;
+    }
 
-    const Calibration cal = makeCheckerboardCalibration(
-        100.0f, 100.0f, 8.0f, 8.0f, W, H, "replay:test");
+    const glm::vec2 center(7.0f, 8.0f);
+    const glm::vec3 x(0.8f, 0.0f, 0.6f);
+    const glm::vec3 y(0.36f, 0.8f, -0.48f);
+    const glm::vec3 z = glm::normalize(glm::cross(x, y));
+    const auto project = [&](const glm::vec3& direction)
+    {
+        return glm::vec3(100.0f * direction.x + center.x * direction.z,
+                         100.0f * direction.y + center.y * direction.z,
+                         direction.z);
+    };
+    const std::array<glm::vec3, 3> vanishingPoints{{
+        project(x), project(y), project(z)}};
+    const Calibration cal = calibrate(vanishingPoints, W, H);
+    std::string compatibilityReason;
+    if (!cal.valid ||
+        !canApplyCalibrationToCamera(cal, "webcam:0", W, H,
+                                     compatibilityReason))
+    {
+        std::cerr << "VP-derived calibration was not compatible: "
+                  << compatibilityReason << '\n';
+        return 1;
+    }
     std::vector<SparseReference> refs{
         {0, 0, 2.0f, 2.0f, 1.0f, false},
         {1, 0, 0.5f, 5.0f, 1.0f, false}
@@ -170,9 +196,36 @@ int main()
     const auto cloud = backProjectCalibratedDepth(
         W, H, last.bgr.data(), last.rawDepth.data(),
         last.proximity.data(), cal, fit, {}, 1);
-    if (std::abs(cloud[0] + 0.16f) > 1e-4f || std::abs(cloud[2] + 2.0f) > 1e-4f)
+    if (std::abs(cloud[0] + 0.14f) > 1e-4f ||
+        std::abs(cloud[1] - 0.16f) > 1e-4f ||
+        std::abs(cloud[2] + 2.0f) > 1e-4f)
     {
         std::cerr << "Calibrated replay back-projection mismatch\n";
+        return 1;
+    }
+    if (std::abs(cal.K.fx - 100.0f) > 1e-3f ||
+        std::abs(cal.K.fy - 100.0f) > 1e-3f ||
+        std::abs(cal.K.cx - center.x) > 1e-3f ||
+        std::abs(cal.K.cy - center.y) > 1e-3f)
+    {
+        std::cerr << "Reconstruction did not use the recovered VP intrinsics\n";
+        return 1;
+    }
+
+    DepthCalibrationFit directMetric;
+    directMetric.model = MetricCalibrationModel::Affine;
+    directMetric.polarity = DepthPolarity::DirectDepth;
+    directMetric.scale = 1.0;
+    directMetric.valid = true;
+    directMetric.units = "m";
+    const auto directCloud = backProjectCalibratedDepth(
+        W, H, last.bgr.data(), last.rawDepth.data(),
+        last.proximity.data(), cal, directMetric, {}, 1);
+    if (std::abs(directCloud[0] + 0.14f) > 1e-4f ||
+        std::abs(directCloud[1] - 0.16f) > 1e-4f ||
+        std::abs(directCloud[2] + 2.0f) > 1e-4f)
+    {
+        std::cerr << "Direct metric TVF2 reconstruction mismatch\n";
         return 1;
     }
     std::cout << "All TerraVue LiveFeed TVF2 integration tests passed.\n";

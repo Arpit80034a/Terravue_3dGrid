@@ -4,6 +4,7 @@
 #include "calibration/perspective.h"
 #include "geometry/depth.h"
 #include "geometry/grid.h"
+#include "geometry/reference_io.h"
 #include "graphics/camera.h"
 #include "graphics/renderer.h"
 #include "utils/image_loader.h"
@@ -42,12 +43,26 @@ struct App
     bool exportDepthCsv = false;
     bool logRepeatedFrames = false;
     bool liveCloudOn = true;
+    bool metricModeEnabled = false;
+    bool useDefaultIntrinsics = false;
+    bool placingPhysicalReference = false;
+    bool placingGroundReference = false;
+    bool calibrationImageIsLive = false;
     bool draggingFocalSlider = false;
     bool draggingCalibrationFocalSlider = false;
     bool placingVanishingPoint = false;
     bool freeGridCamera = false;
     bool uiPointerCaptured = false;
     float liveFocalLength = 0.0f;
+    float cameraHeightMeters = 0.0f;
+    MetricCalibrationModel metricModel = MetricCalibrationModel::InverseDepth;
+    std::uint64_t lastMetricFitInferenceId = 0;
+    int calibrationSnapshotWidth = 0;
+    int calibrationSnapshotHeight = 0;
+    std::vector<float> calibrationSnapshotRawDepth;
+    std::vector<SparseReference> physicalReferences;
+    std::vector<SparseReference> groundReferences;
+    std::string metricStatus = "Relative reconstruction (AU)";
     float calibratedGridDistance = 36.0f;
     std::string liveCameraId = "webcam:0";
     std::string photoCameraId = "photo:default";
@@ -95,6 +110,8 @@ struct CommandLine
     std::string liveHost = "127.0.0.1";
     unsigned short livePort = 55372;
     float cameraHeightMeters = 0.0f;
+    std::string referencesPath;
+    std::string metricModelName;
     bool logRepeatedFrames = false;
     bool loadImage = true;
     bool startLive = false;
@@ -223,6 +240,18 @@ EditorLayout editorLayoutFor(int width, int height)
     return layout;
 }
 
+MetricCalibrationModel parseMetricModel(const std::string& value)
+{
+    if (value == "scale") return MetricCalibrationModel::ScaleOnly;
+    if (value == "affine") return MetricCalibrationModel::Affine;
+    if (value == "inverse") return MetricCalibrationModel::InverseDepth;
+    if (value == "ground-scale") return MetricCalibrationModel::GroundPlaneScale;
+    if (value == "ground-inverse")
+        return MetricCalibrationModel::GroundPlaneInverseDepth;
+    throw std::invalid_argument(
+        "--metric-model must be scale, affine, inverse, ground-scale, or ground-inverse");
+}
+
 LiveLayout liveLayoutFor(int width, int height)
 {
     LiveLayout layout;
@@ -299,12 +328,24 @@ float parseFloat(const char* text, const char* option)
     return value;
 }
 
+bool parseFiniteDouble(const std::string& text, double& value)
+{
+    std::istringstream input(text);
+    input >> value;
+    if (!input)
+        return false;
+    input >> std::ws;
+    return input.eof() && std::isfinite(value);
+}
+
 bool isNumeric(const char* text)
 {
     char* end = nullptr;
     std::strtof(text, &end);
     return end != text && *end == '\0';
 }
+
+MetricCalibrationModel parseMetricModel(const std::string& value);
 
 CommandLine parseCommandLine(int argc, char** argv)
 {
@@ -370,6 +411,17 @@ CommandLine parseCommandLine(int argc, char** argv)
         else if (arg == "--camera-height" && i + 1 < argc)
         {
             result.cameraHeightMeters = parseFloat(argv[++i], "--camera-height");
+            if (result.cameraHeightMeters <= 0.0f)
+                throw std::invalid_argument("--camera-height must be positive metres");
+        }
+        else if (arg == "--metric-model" && i + 1 < argc)
+        {
+            result.metricModelName = argv[++i];
+            parseMetricModel(result.metricModelName);
+        }
+        else if (arg == "--references" && i + 1 < argc)
+        {
+            result.referencesPath = argv[++i];
         }
         else if (arg == "--log-repeated-frames")
         {
@@ -462,6 +514,7 @@ void recomputeCalibration(App& app)
         {
             app.liveCalibration = app.calibration;
             app.liveFocalLength = app.liveCalibration.K.fx;
+            app.lastMetricFitInferenceId = 0;
         }
         else
         {
@@ -549,10 +602,14 @@ RelativeDepthOptions liveDepthOptions(const App& app)
     return options;
 }
 
+std::string fixedValue(float value, int precision);
+
 Calibration activeLiveCalibration(const App& app)
 {
     const int w = app.hasLiveFrame ? app.liveFrame.width : 640;
     const int h = app.hasLiveFrame ? app.liveFrame.height : 480;
+    if (app.useDefaultIntrinsics)
+        return makeDefaultCalibration(w, h, app.liveCameraId);
     if (app.liveCalibration.hasValidIntrinsics)
     {
         if (app.liveCalibration.imageWidth > 0 && app.liveCalibration.imageHeight > 0 &&
@@ -571,19 +628,230 @@ Calibration activeLiveCalibration(const App& app)
     return def;
 }
 
+DepthCalibrationFit activeDepthFit(const App& app)
+{
+    if (app.metricModeEnabled)
+        return app.liveDepthFit;
+    return DepthCalibrationFit{};
+}
+
+void updateGroundPlaneFromCameraHeight(App& app)
+{
+    if (!(app.groundPlane.valid && app.cameraHeightMeters > 0.0f))
+        return;
+    const Calibration calibration = activeLiveCalibration(app);
+    glm::vec3 normal(0.0f, 1.0f, 0.0f);
+    if (calibration.hasValidRotation)
+    {
+        normal = cvRotationMatrix(calibration) * glm::vec3(0.0f, -1.0f, 0.0f);
+        const float length = glm::length(normal);
+        if (!(length > 1e-6f) || !std::isfinite(length))
+        {
+            app.groundPlane.valid = false;
+            app.metricStatus = "Ground-plane fit disabled: invalid VP orientation";
+            return;
+        }
+        normal /= length;
+    }
+    app.groundPlane.normalCv = normal;
+    app.groundPlane.d0 = -app.cameraHeightMeters;
+}
+
+void fitLiveMetricCalibration(App& app)
+{
+    if (!app.metricModeEnabled || !app.hasLiveFrame ||
+        !app.liveFrame.hasRawDepth || !app.liveFrame.isNewInference)
+        return;
+    updateGroundPlaneFromCameraHeight(app);
+    if (app.lastMetricFitInferenceId == app.liveFrame.inferenceId)
+        return;
+    app.lastMetricFitInferenceId = app.liveFrame.inferenceId;
+
+    DepthCalibrationFit fit;
+    fit.model = app.metricModel;
+    fit.units = "m";
+    if (app.liveFrame.rawIsMetricDepth)
+    {
+        fit.model = MetricCalibrationModel::Affine;
+        fit.polarity = DepthPolarity::DirectDepth;
+        fit.scale = 1.0;
+        fit.shift = 0.0;
+        fit.minRawValid = 1e-4;
+        fit.valid = std::isfinite(app.liveFrame.rawMin) &&
+                    std::isfinite(app.liveFrame.rawMax) &&
+                    app.liveFrame.rawMax > fit.minRawValid;
+        fit.failureReason = fit.valid ? "" : "Model emitted no valid metric depths";
+        fit.units = "m";
+        app.liveDepthFit = fit;
+        app.metricStatus = fit.valid
+            ? "Model-provided metric depth | units m"
+            : "Invalid metric model output; reconstruction withheld";
+        return;
+    }
+
+    const std::size_t expected = static_cast<std::size_t>(
+        app.liveFrame.width) * app.liveFrame.height;
+    const auto sampleReferences = [&](const std::vector<SparseReference>& source)
+    {
+        std::vector<SparseReference> samples;
+        samples.reserve(source.size());
+        for (SparseReference reference : source)
+        {
+            if (reference.u < 0 || reference.v < 0 ||
+                reference.u >= app.liveFrame.width ||
+                reference.v >= app.liveFrame.height)
+                continue;
+            const std::size_t index =
+                static_cast<std::size_t>(reference.v) * app.liveFrame.width +
+                reference.u;
+            if (index >= app.liveFrame.rawDepth.size())
+                continue;
+            reference.rawValue = app.liveFrame.rawDepth[index];
+            if (std::isfinite(reference.rawValue))
+                samples.push_back(reference);
+        }
+        return samples;
+    };
+    if (app.liveFrame.rawDepth.size() != expected)
+    {
+        fit.failureReason = "Raw depth dimensions do not match the live frame";
+    }
+    else
+    {
+        const std::vector<SparseReference> physical =
+            sampleReferences(app.physicalReferences);
+        const std::vector<SparseReference> ground =
+            sampleReferences(app.groundReferences);
+        switch (app.metricModel)
+        {
+        case MetricCalibrationModel::ScaleOnly:
+            fit = fitScaleOnly(physical, DepthPolarity::InverseDepth);
+            break;
+        case MetricCalibrationModel::Affine:
+            fit = fitAffine(physical, DepthPolarity::InverseDepth);
+            break;
+        case MetricCalibrationModel::GroundPlaneScale:
+        case MetricCalibrationModel::GroundPlaneInverseDepth:
+            fit = fitGroundPlaneAssisted(
+                physical, ground, activeLiveCalibration(app), app.groundPlane,
+                app.metricModel);
+            break;
+        case MetricCalibrationModel::InverseDepth:
+            fit = fitInverseDepth(physical);
+            break;
+        case MetricCalibrationModel::LegacyAU:
+            fit.failureReason = "Legacy AU is not a metric calibration model";
+            break;
+        }
+    }
+    fit.units = "m";
+    app.liveDepthFit = fit;
+    if (fit.valid)
+    {
+        app.metricStatus =
+            std::to_string(fit.physicalRefCount ? fit.physicalRefCount :
+                app.physicalReferences.size()) + " physical refs";
+        if (fit.groundRefCount > 0)
+            app.metricStatus += " + " + std::to_string(fit.groundRefCount) +
+                                " ground refs";
+        app.metricStatus += " | RMSE " + fixedValue(
+            static_cast<float>(fit.rmseTrain), 3) + " m";
+    }
+    else
+    {
+        app.metricStatus = "Metric fit invalid: " +
+            (fit.failureReason.empty() ? "insufficient references" :
+                                         fit.failureReason);
+    }
+}
+
+void beginLiveCalibration(App& app)
+{
+    if (!app.hasLiveFrame || app.liveFrame.width <= 0 ||
+        app.liveFrame.height <= 0)
+    {
+        app.metricStatus = "Cannot capture calibration: live frame unavailable";
+        return;
+    }
+    const char* tempDirectory = std::getenv("TEMP");
+    const std::string snapshotPath = std::string(
+        tempDirectory && *tempDirectory ? tempDirectory : ".") +
+        "\\terravue_live_calibration.ppm";
+    std::ofstream image(snapshotPath, std::ios::binary);
+    if (!image)
+        throw std::runtime_error("Cannot create live calibration snapshot.");
+    image << "P6\n" << app.liveFrame.width << ' ' << app.liveFrame.height
+          << "\n255\n";
+    const std::size_t pixels =
+        static_cast<std::size_t>(app.liveFrame.width) * app.liveFrame.height;
+    if (app.liveFrame.bgr.size() != pixels * 3)
+        throw std::runtime_error("Live RGB snapshot has invalid dimensions.");
+    for (std::size_t i = 0; i < pixels; ++i)
+    {
+        const char rgb[] = {
+            static_cast<char>(app.liveFrame.bgr[i * 3 + 2]),
+            static_cast<char>(app.liveFrame.bgr[i * 3 + 1]),
+            static_cast<char>(app.liveFrame.bgr[i * 3])};
+        image.write(rgb, sizeof(rgb));
+    }
+    image.close();
+    if (!image)
+        throw std::runtime_error("Failed to write the live calibration snapshot.");
+    int width = 0, height = 0;
+    const unsigned texture = loadImage(snapshotPath.c_str(), width, height);
+    if (std::remove(snapshotPath.c_str()) != 0)
+        std::cerr << "Could not remove temporary calibration snapshot: "
+                  << snapshotPath << '\n';
+    if (!texture || width != app.liveFrame.width || height != app.liveFrame.height)
+        throw std::runtime_error("Cannot load the live calibration snapshot.");
+    if (app.imageTexture)
+        glDeleteTextures(1, &app.imageTexture);
+    app.imageTexture = texture;
+    app.imageWidth = width;
+    app.imageHeight = height;
+    app.photoCameraId = app.liveCameraId;
+    app.calibrationOptions.cameraId = app.liveCameraId;
+    app.calibrationSnapshotWidth = width;
+    app.calibrationSnapshotHeight = height;
+    app.calibrationSnapshotRawDepth = app.liveFrame.rawDepth;
+    app.calibrationImageIsLive = true;
+    app.hasVanishingPoint.fill(false);
+    for (auto& family : app.segments)
+        family.clear();
+    app.imagePan = glm::vec2(0.0f);
+    app.imageZoom = 1.0f;
+    app.photoOverlay = true;
+    app.mode = ViewMode::PhotoCalibration;
+    recomputeCalibration(app);
+    app.metricStatus = "Live frame captured; annotate VPs and metric references";
+}
+
 void rebuildLiveCloud(App& app)
 {
     if (!app.renderer || !app.hasLiveFrame)
         return;
+    fitLiveMetricCalibration(app);
     const Calibration activeCal = activeLiveCalibration(app);
     if (app.liveFocalLength <= 1.0f)
         app.liveFocalLength = activeCal.K.fx;
+    const DepthCalibrationFit fit = activeDepthFit(app);
+    if (app.metricModeEnabled && !fit.valid)
+    {
+        app.renderer->setPointCloud({});
+        return;
+    }
+    if (app.metricModeEnabled && !app.liveFrame.hasRawDepth)
+    {
+        app.metricStatus = "Metric mode requires raw TVF2 float32 depth";
+        app.renderer->setPointCloud({});
+        return;
+    }
     const RelativeDepthOptions options = liveDepthOptions(app);
     const float* rawPtr = app.liveFrame.hasRawDepth ? app.liveFrame.rawDepth.data() : nullptr;
     app.renderer->setPointCloud(backProjectCalibratedDepth(
         app.liveFrame.width, app.liveFrame.height,
         app.liveFrame.bgr.data(), rawPtr, app.liveFrame.proximity.data(),
-        activeCal, app.liveDepthFit, options, 3));
+        activeCal, fit, options, 3));
 }
 
 void writeDepthCsvFrame(App& app)
@@ -592,6 +860,12 @@ void writeDepthCsvFrame(App& app)
         return;
     if (!app.logRepeatedFrames && !app.liveFrame.isNewInference)
         return;
+    const DepthCalibrationFit fit = activeDepthFit(app);
+    if (app.metricModeEnabled && !fit.valid)
+    {
+        app.csvStatus = "Metric export blocked: " + app.metricStatus;
+        return;
+    }
     const RelativeDepthOptions options = liveDepthOptions(app);
     const Calibration activeCal = activeLiveCalibration(app);
     const size_t count = app.liveFrame.proximity.size();
@@ -608,11 +882,11 @@ void writeDepthCsvFrame(App& app)
     for (size_t i = 0; i < count; ++i)
     {
         float depth = 0.0f;
-        const float sample = (app.liveDepthFit.model != MetricCalibrationModel::LegacyAU &&
+        const float sample = (fit.model != MetricCalibrationModel::LegacyAU &&
                               app.liveFrame.hasRawDepth)
             ? app.liveFrame.rawDepth[i]
             : static_cast<float>(app.liveFrame.proximity[i]);
-        if (!evaluateDepthAtPixel(sample, app.liveDepthFit, depth, options))
+        if (!evaluateDepthAtPixel(sample, fit, depth, options))
             continue;
         sum += depth;
         minimum = std::min(minimum, depth);
@@ -626,11 +900,11 @@ void writeDepthCsvFrame(App& app)
         ? app.liveFrame.rawDepth[centerIndex]
         : static_cast<float>(app.liveFrame.proximity[centerIndex]);
     float centerDepth = 0.0f;
-    const float centerInput = (app.liveDepthFit.model != MetricCalibrationModel::LegacyAU &&
+    const float centerInput = (fit.model != MetricCalibrationModel::LegacyAU &&
                                app.liveFrame.hasRawDepth)
         ? rawCenter
         : static_cast<float>(app.liveFrame.proximity[centerIndex]);
-    if (!evaluateDepthAtPixel(centerInput, app.liveDepthFit, centerDepth, options))
+    if (!evaluateDepthAtPixel(centerInput, fit, centerDepth, options))
         centerDepth = 0.0f;
 
     app.depthCsv << std::fixed << std::setprecision(4)
@@ -641,7 +915,11 @@ void writeDepthCsvFrame(App& app)
         << (app.liveFrame.isNewInference ? 1 : 0) << ','
         << app.liveFrame.width << ',' << app.liveFrame.height << ','
         << calibrationSourceName(activeCal.source) << ','
-        << app.liveDepthFit.units << ','
+        << fit.units << ','
+        << (fit.valid ? 1 : 0) << ','
+        << metricModelName(fit.model) << ','
+        << (fit.valid ? fit.rmseTrain : 0.0) << ','
+        << fit.physicalRefCount << ',' << fit.groundRefCount << ','
         << activeCal.K.fx << ',' << activeCal.K.fy << ','
         << activeCal.K.cx << ',' << activeCal.K.cy << ','
         << rawCenter << ','
@@ -659,7 +937,88 @@ void writeDepthCsvFrame(App& app)
     }
     ++app.csvRowsWritten;
     app.csvStatus = "Recording " + std::to_string(app.csvRowsWritten) +
-        " samples (" + app.liveDepthFit.units + ") to terravue_scaled_depth.csv";
+        " samples (" + fit.units + ") to terravue_scaled_depth.csv";
+}
+
+void exportMetricProducts(App& app)
+{
+    const DepthCalibrationFit fit = activeDepthFit(app);
+    if (!app.metricModeEnabled || !fit.valid || !app.hasLiveFrame ||
+        !app.liveFrame.hasRawDepth)
+    {
+        app.metricStatus =
+            "Metric export blocked: enable metric mode with valid raw-depth calibration";
+        return;
+    }
+    const std::size_t pixelCount =
+        static_cast<std::size_t>(app.liveFrame.width) * app.liveFrame.height;
+    if (app.liveFrame.rawDepth.size() != pixelCount ||
+        app.liveFrame.bgr.size() != pixelCount * 3)
+    {
+        app.metricStatus = "Metric export blocked: frame buffers have invalid dimensions";
+        return;
+    }
+    const Calibration calibration = activeLiveCalibration(app);
+    const std::vector<float> vertices = backProjectCalibratedDepth(
+        app.liveFrame.width, app.liveFrame.height,
+        app.liveFrame.bgr.data(), app.liveFrame.rawDepth.data(),
+        app.liveFrame.proximity.data(), calibration, fit,
+        liveDepthOptions(app), 1);
+    const std::size_t vertexCount = vertices.size() / 6;
+    const std::string csvPath = "terravue_metric_depth.csv";
+    const std::string plyPath = "terravue_point_cloud.ply";
+    std::ofstream depthCsv(csvPath, std::ios::trunc);
+    std::ofstream pointCloud(plyPath, std::ios::trunc);
+    if (!depthCsv || !pointCloud)
+    {
+        app.metricStatus = "Metric export failed: cannot create output files";
+        return;
+    }
+    depthCsv << "u,v,raw_depth,z_m,x_cv_m,y_cv_m\n"
+             << std::fixed << std::setprecision(6);
+    for (int v = 0; v < app.liveFrame.height; ++v)
+    {
+        for (int u = 0; u < app.liveFrame.width; ++u)
+        {
+            const std::size_t index =
+                static_cast<std::size_t>(v) * app.liveFrame.width + u;
+            float zMeters = 0.0f;
+            if (!evaluateDepthAtPixel(app.liveFrame.rawDepth[index], fit,
+                                      zMeters, liveDepthOptions(app)))
+                continue;
+            const glm::vec3 point = backProjectPixel(
+                static_cast<float>(u), static_cast<float>(v), zMeters,
+                calibration, false);
+            depthCsv << u << ',' << v << ','
+                     << app.liveFrame.rawDepth[index] << ',' << zMeters << ','
+                     << point.x << ',' << point.y << '\n';
+        }
+    }
+    pointCloud << "ply\nformat ascii 1.0\nelement vertex " << vertexCount
+               << "\nproperty float x\nproperty float y\nproperty float z\n"
+                  "property uchar red\nproperty uchar green\nproperty uchar blue\n"
+                  "end_header\n"
+               << std::fixed << std::setprecision(6);
+    for (std::size_t i = 0; i < vertices.size(); i += 6)
+    {
+        pointCloud << vertices[i] << ' ' << vertices[i + 1] << ' '
+                   << vertices[i + 2] << ' '
+                   << static_cast<int>(std::lround(vertices[i + 3] * 255.0f))
+                   << ' '
+                   << static_cast<int>(std::lround(vertices[i + 4] * 255.0f))
+                   << ' '
+                   << static_cast<int>(std::lround(vertices[i + 5] * 255.0f))
+                   << '\n';
+    }
+    depthCsv.flush();
+    pointCloud.flush();
+    if (!depthCsv || !pointCloud)
+    {
+        app.metricStatus = "Metric export failed while writing output";
+        return;
+    }
+    app.metricStatus = "Exported " + std::to_string(vertexCount) +
+        " metric points to " + csvPath + " and " + plyPath;
 }
 
 void drawLiveImagePanel(Renderer& renderer, unsigned texture,
@@ -834,6 +1193,7 @@ void drawLiveDashboard(App& app, Renderer& renderer,
                     11.0f, app.hasLiveFrame ? green : muted);
 
     const Calibration activeCal = activeLiveCalibration(app);
+    const DepthCalibrationFit fit = activeDepthFit(app);
     const std::string fps = app.hasLiveFrame
         ? fixedValue(app.liveFrame.framesPerSecond, 1) + " FPS" : "--";
     float centerVal = 0.0f;
@@ -842,12 +1202,14 @@ void drawLiveDashboard(App& app, Renderer& renderer,
     {
         const size_t centerIdx = static_cast<std::size_t>(app.liveFrame.height / 2) *
             app.liveFrame.width + app.liveFrame.width / 2;
-        const float centerIn = (app.liveDepthFit.model != MetricCalibrationModel::LegacyAU &&
+        const float centerIn = (fit.model != MetricCalibrationModel::LegacyAU &&
                                 app.liveFrame.hasRawDepth)
             ? app.liveFrame.rawDepth[centerIdx]
             : static_cast<float>(app.liveFrame.proximity[centerIdx]);
-        if (evaluateDepthAtPixel(centerIn, app.liveDepthFit, centerVal, liveDepthOptions(app)))
-            centerDepth = fixedValue(centerVal, 2) + " " + app.liveDepthFit.units;
+        if (evaluateDepthAtPixel(centerIn, fit, centerVal, liveDepthOptions(app)))
+            centerDepth = fixedValue(centerVal, 2) + " " + fit.units;
+        else if (app.metricModeEnabled)
+            centerDepth = "Uncalibrated";
     }
     const std::string focal = activeCal.K.fx > 1.0f
         ? fixedValue(activeCal.K.fx, 0) + " px"
@@ -861,11 +1223,14 @@ void drawLiveDashboard(App& app, Renderer& renderer,
                     ? fixedValue(app.liveFrame.inferenceMilliseconds, 0) + " ms"
                     : "");
     metricValue(layout.metrics[1], "CENTER DEPTH", centerDepth,
-                app.liveDepthFit.valid ? "METRIC" : "AU (REL)");
+                app.metricModeEnabled
+                    ? (fit.valid ? "METRIC" : "NO FIT")
+                    : "AU (REL)");
     metricValue(layout.metrics[2], "CALIBRATION K", focal,
                 calibrationSourceName(activeCal.source));
     metricValue(layout.metrics[3], "STREAM INPUT", resolution,
-                app.liveFrame.hasRawDepth ? "FLOAT32" : "UINT8");
+                app.liveFrame.rawIsMetricDepth ? "FLOAT32 METRIC" :
+                    (app.liveFrame.hasRawDepth ? "FLOAT32 REL" : "UINT8"));
 
     const auto panelHeader = [&](const UiBox& panelBox,
                                  const std::string& title,
@@ -955,13 +1320,13 @@ void drawLiveDashboard(App& app, Renderer& renderer,
     drawUiBorder(renderer, layout.depth, border);
     drawUiBorder(renderer, layout.cloud, border);
     renderer.uiText(22.0f, static_cast<float>(framebufferHeight) - 39.0f,
-        "Drag to orbit  |  Right-drag to pan  |  Scroll to zoom",
+        "M metric  |  B intrinsics  |  C capture  |  P ref  |  H ground  |  X export",
         11.0f, muted);
     const glm::vec4 csvColor = app.csvStatus.find("failed") != std::string::npos
         ? glm::vec4(1.0f, 0.48f, 0.42f, 1.0f) : muted;
     renderer.uiText(static_cast<float>(framebufferWidth) * 0.52f,
         static_cast<float>(framebufferHeight) - 39.0f,
-        app.csvStatus, 9.5f, csvColor);
+        app.metricStatus + " | " + app.csvStatus, 9.0f, csvColor);
     renderer.endUi();
 }
 
@@ -1292,6 +1657,7 @@ void toggleDepthCsvExport(App& app)
     if (app.depthCsv.tellp() == std::streampos(0))
         app.depthCsv << "time_s,inference_id,capture_ts_ms,inference_ts_ms,"
             "is_new_inference,width,height,calib_source,units,"
+            "fit_valid,fit_model,fit_rmse_m,physical_refs,ground_refs,"
             "fx,fy,cx,cy,raw_center_r,center_depth,mean_depth,"
             "min_depth,max_depth,model_fps\n";
     if (!app.depthCsv)
@@ -1330,6 +1696,8 @@ void setLiveFocalFromCursor(App& app, const UiBox& slider, float cursorX)
     const float focal = minimum + amount * (maximum - minimum);
     if (std::abs(focal - app.liveFocalLength) > 0.5f)
     {
+        app.useDefaultIntrinsics = false;
+        app.lastMetricFitInferenceId = 0;
         app.liveFocalLength = focal;
         app.liveCalibration = makeDefaultCalibration(
             app.liveFrame.width, app.liveFrame.height, app.liveCameraId);
@@ -1376,6 +1744,78 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int mods)
         app.mode = app.mode == ViewMode::LiveReconstruction
             ? ViewMode::Free : ViewMode::LiveReconstruction;
         break;
+    case GLFW_KEY_M:
+        app.metricModeEnabled = !app.metricModeEnabled;
+        app.lastMetricFitInferenceId = 0;
+        app.liveDepthFit.model = app.metricModel;
+        if (app.metricModeEnabled)
+        {
+            app.metricStatus = "Metric requested; add/import physical references";
+            fitLiveMetricCalibration(app);
+        }
+        else
+        {
+            app.metricStatus = "Relative reconstruction (AU)";
+        }
+        rebuildLiveCloud(app);
+        break;
+    case GLFW_KEY_B:
+        app.useDefaultIntrinsics = !app.useDefaultIntrinsics;
+        app.lastMetricFitInferenceId = 0;
+        app.metricStatus = app.useDefaultIntrinsics
+            ? "Using default approximate camera intrinsics"
+            : "Using compatible calibrated camera intrinsics";
+        rebuildLiveCloud(app);
+        break;
+    case GLFW_KEY_P:
+        if (app.mode == ViewMode::PhotoCalibration)
+        {
+            app.placingPhysicalReference = true;
+            app.placingGroundReference = false;
+            app.metricStatus =
+                "Click a live calibration pixel for a measured depth reference";
+        }
+        break;
+    case GLFW_KEY_H:
+        if (app.mode == ViewMode::PhotoCalibration)
+        {
+            app.placingGroundReference = app.groundPlane.valid;
+            app.placingPhysicalReference = false;
+            app.metricStatus = app.groundPlane.valid
+                ? "Click visible floor pixels for ground-plane constraints"
+                : "Set --camera-height before adding ground-plane pixels";
+        }
+        break;
+    case GLFW_KEY_T:
+        if (app.metricModel == MetricCalibrationModel::ScaleOnly)
+            app.metricModel = MetricCalibrationModel::Affine;
+        else if (app.metricModel == MetricCalibrationModel::Affine)
+            app.metricModel = MetricCalibrationModel::InverseDepth;
+        else if (app.metricModel == MetricCalibrationModel::InverseDepth)
+            app.metricModel = MetricCalibrationModel::GroundPlaneInverseDepth;
+        else
+            app.metricModel = MetricCalibrationModel::ScaleOnly;
+        app.lastMetricFitInferenceId = 0;
+        app.liveDepthFit.model = app.metricModel;
+        app.metricStatus = "Selected " + metricModelName(app.metricModel) +
+                           " calibration";
+        fitLiveMetricCalibration(app);
+        rebuildLiveCloud(app);
+        break;
+    case GLFW_KEY_J:
+        if (app.calibration.valid)
+        {
+            const std::string path = "terravue_live_calibration.json";
+            if (saveCalibrationJson(app.calibration, path))
+                app.metricStatus = "Saved camera calibration: " + path;
+            else
+                app.metricStatus = "Failed to save camera calibration: " + path;
+        }
+        else
+        {
+            app.metricStatus = "Cannot save: VP calibration is invalid";
+        }
+        break;
     case GLFW_KEY_G: app.gridOn = !app.gridOn; break;
     case GLFW_KEY_V:
         app.invertLiveDepth = !app.invertLiveDepth;
@@ -1383,6 +1823,9 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int mods)
         break;
     case GLFW_KEY_E:
         toggleDepthCsvExport(app);
+        break;
+    case GLFW_KEY_X:
+        exportMetricProducts(app);
         break;
     case GLFW_KEY_O: app.photoOverlay = !app.photoOverlay; break;
     case GLFW_KEY_R:
@@ -1401,9 +1844,14 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int mods)
     case GLFW_KEY_F2: app.gridFamilies[1] = !app.gridFamilies[1]; gridChanged = true; break;
     case GLFW_KEY_F3: app.gridFamilies[2] = !app.gridFamilies[2]; gridChanged = true; break;
     case GLFW_KEY_C:
-        app.hasVanishingPoint.fill(false);
-        for (auto& family : app.segments) family.clear();
-        recomputeCalibration(app);
+        if (app.mode == ViewMode::LiveReconstruction)
+            beginLiveCalibration(app);
+        else
+        {
+            app.hasVanishingPoint.fill(false);
+            for (auto& family : app.segments) family.clear();
+            recomputeCalibration(app);
+        }
         break;
     case GLFW_KEY_N:
         enterVanishingPointNumerically(app);
@@ -1419,6 +1867,8 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int mods)
             const float factor = key == GLFW_KEY_RIGHT_BRACKET ? 1.05f : 0.95f;
             app.liveFocalLength *= factor;
             app.liveCalibration = activeCal;
+            app.useDefaultIntrinsics = false;
+            app.lastMetricFitInferenceId = 0;
             app.liveCalibration.K.fx = app.liveFocalLength;
             app.liveCalibration.K.fy = app.liveFocalLength;
             app.liveCalibration.f = app.liveFocalLength;
@@ -1607,8 +2057,7 @@ void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
         if (pointInBox(layout.navCalibration, cursorX, cursorY))
         {
             app.uiPointerCaptured = true;
-            app.mode = ViewMode::PhotoCalibration;
-            app.photoOverlay = true;
+            beginLiveCalibration(app);
             return;
         }
         if (pointInBox(layout.navGrid, cursorX, cursorY))
@@ -1659,6 +2108,83 @@ void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
     if (app.mode != ViewMode::PhotoCalibration &&
         app.mode != ViewMode::CalibratedGrid)
         return;
+    if (button == GLFW_MOUSE_BUTTON_LEFT &&
+        app.mode == ViewMode::PhotoCalibration &&
+        (app.placingPhysicalReference || app.placingGroundReference))
+    {
+        int ww = 0, wh = 0, fw = 0, fh = 0;
+        glfwGetWindowSize(window, &ww, &wh);
+        glfwGetFramebufferSize(window, &fw, &fh);
+        const float cursorX = static_cast<float>(x * fw / std::max(1, ww));
+        const float cursorY = static_cast<float>(y * fh / std::max(1, wh));
+        const Canvas canvas = canvasFor(app, fw, fh);
+        if (!pointInBox(editorLayoutFor(fw, fh).canvas, cursorX, cursorY))
+            return;
+        const glm::vec2 imagePixel =
+            imagePoint(app, canvas, x, y, ww, wh, fw, fh);
+        const int u = static_cast<int>(std::lround(imagePixel.x));
+        const int v = static_cast<int>(std::lround(imagePixel.y));
+        if (!app.calibrationImageIsLive ||
+            app.liveFrame.inferenceId == 0 ||
+            app.liveFrame.width != app.calibrationSnapshotWidth ||
+            app.liveFrame.height != app.calibrationSnapshotHeight ||
+            u < 0 || v < 0 || u >= app.calibrationSnapshotWidth ||
+            v >= app.calibrationSnapshotHeight)
+        {
+            app.metricStatus =
+                "Reference selection requires a current live-frame snapshot";
+            app.placingPhysicalReference = false;
+            app.placingGroundReference = false;
+            return;
+        }
+        const std::size_t sampleIndex =
+            static_cast<std::size_t>(v) * app.calibrationSnapshotWidth + u;
+        if (sampleIndex >= app.calibrationSnapshotRawDepth.size())
+        {
+            app.metricStatus = "Snapshot has no raw TVF2 depth at selected pixel";
+            app.placingPhysicalReference = false;
+            app.placingGroundReference = false;
+            return;
+        }
+        SparseReference reference;
+        reference.u = u;
+        reference.v = v;
+        reference.rawValue = app.calibrationSnapshotRawDepth[sampleIndex];
+        if (app.placingPhysicalReference)
+        {
+            std::cout << "Measured optical-axis depth at pixel (" << u << ", "
+                      << v << ") in metres: " << std::flush;
+            std::string input;
+            std::getline(std::cin, input);
+            double depthMeters = 0.0;
+            if (!parseFiniteDouble(input, depthMeters) || depthMeters <= 0.0)
+            {
+                app.metricStatus = "Rejected reference: depth must be positive metres";
+            }
+            else
+            {
+                reference.depthMeters = static_cast<float>(depthMeters);
+                app.physicalReferences.push_back(reference);
+                app.metricStatus = "Added physical reference at pixel (" +
+                    std::to_string(u) + ", " + std::to_string(v) + ")";
+            }
+        }
+        else
+        {
+            reference.isGround = true;
+            reference.depthMeters = 0.0f;
+            app.groundReferences.push_back(reference);
+            app.metricStatus = "Added ground-plane pixel at (" +
+                std::to_string(u) + ", " + std::to_string(v) + ")";
+        }
+        app.placingPhysicalReference = false;
+        app.placingGroundReference = false;
+        app.lastMetricFitInferenceId = 0;
+        app.metricModeEnabled = true;
+        fitLiveMetricCalibration(app);
+        rebuildLiveCloud(app);
+        return;
+    }
     if (button == GLFW_MOUSE_BUTTON_RIGHT)
     {
         if (app.mode == ViewMode::PhotoCalibration)
@@ -2239,7 +2765,10 @@ int main(int argc, char** argv)
                   << "Usage: GRID_GL.exe [image.jpg|image.png] [--no-image] "
                   << "[--live] "
                   << "[--focal px] [--principal cx cy] "
-                  << "[--vp-x x y w] [--vp-y x y w] [--vp-z x y w]\n";
+                  << "[--vp-x x y w] [--vp-y x y w] [--vp-z x y w] "
+                  << "[--camera-id id] [--camera-height metres] "
+                  << "[--metric-model scale|affine|inverse|ground-scale|ground-inverse] "
+                  << "[--references file.csv|file.json]\n";
         return 2;
     }
 
@@ -2257,6 +2786,39 @@ int main(int argc, char** argv)
     App app;
     app.liveCameraId = commandLine.cameraId;
     app.logRepeatedFrames = commandLine.logRepeatedFrames;
+    app.cameraHeightMeters = commandLine.cameraHeightMeters;
+    app.metricModel = commandLine.metricModelName.empty()
+        ? MetricCalibrationModel::InverseDepth
+        : parseMetricModel(commandLine.metricModelName);
+    app.liveDepthFit.model = app.metricModel;
+    app.liveDepthFit.units = "m";
+    app.metricModeEnabled = !commandLine.metricModelName.empty() ||
+                            !commandLine.referencesPath.empty();
+    if (app.metricModeEnabled)
+        app.metricStatus = "Metric requested; awaiting valid references";
+    if (!commandLine.referencesPath.empty())
+    {
+        try
+        {
+            const std::vector<SparseReference> references =
+                loadMetricReferences(commandLine.referencesPath);
+            for (const SparseReference& reference : references)
+            {
+                if (reference.isGround)
+                    app.groundReferences.push_back(reference);
+                else
+                    app.physicalReferences.push_back(reference);
+            }
+            std::cout << "Loaded " << app.physicalReferences.size()
+                      << " physical and " << app.groundReferences.size()
+                      << " ground reference(s).\n";
+        }
+        catch (const std::exception& error)
+        {
+            std::cerr << error.what() << '\n';
+            return 2;
+        }
+    }
     app.photoCameraId = commandLine.loadImage
         ? ("photo:" + commandLine.imagePath) : commandLine.cameraId;
     app.calibrationOptions = commandLine.calibrationOptions;
@@ -2377,9 +2939,13 @@ int main(int argc, char** argv)
             {
                 app.liveFrame = std::move(latestFrame);
                 app.hasLiveFrame = true;
+                if (app.liveFrame.rawIsMetricDepth)
+                    app.metricModeEnabled = true;
                 renderer.updateLiveFrame(
                     app.liveFrame.width, app.liveFrame.height,
-                    app.liveFrame.bgr.data(), app.liveFrame.proximity.data());
+                    app.liveFrame.bgr.data(), app.liveFrame.proximity.data(),
+                    app.liveFrame.inferenceId, app.liveFrame.captureTimestampMs,
+                    app.liveFrame.inferenceTimestampMs);
                 rebuildLiveCloud(app);
                 writeDepthCsvFrame(app);
             }

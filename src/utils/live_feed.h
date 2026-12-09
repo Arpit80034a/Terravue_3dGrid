@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+constexpr std::uint32_t LiveFeedMetricDepthFlag = 0x80000000u;
+
 struct LiveFrame
 {
     int width = 0;
@@ -16,6 +18,7 @@ struct LiveFrame
     float rawMin = 0.0f;
     float rawMax = 0.0f;
     std::uint32_t normMode = 0;
+    bool rawIsMetricDepth = false;
     bool isNewInference = true;
     bool hasRawDepth = false;
     std::vector<std::uint8_t> bgr;

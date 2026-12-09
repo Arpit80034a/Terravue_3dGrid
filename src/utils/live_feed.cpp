@@ -285,7 +285,10 @@ void LiveFeed::parseFrames()
             frame.framesPerSecond = readFloat(header + 40);
             frame.rawMin = readFloat(header + 44);
             frame.rawMax = readFloat(header + 48);
-            frame.normMode = readU32(header + 52);
+            const std::uint32_t encodedMode = readU32(header + 52);
+            frame.rawIsMetricDepth =
+                (encodedMode & LiveFeedMetricDepthFlag) != 0;
+            frame.normMode = encodedMode & ~LiveFeedMetricDepthFlag;
             frame.hasRawDepth = true;
             frame.isNewInference =
                 (frame.inferenceId > 0 && frame.inferenceId != lastInferenceId_);
